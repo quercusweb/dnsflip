@@ -1,46 +1,48 @@
 # dnsflip
 
-Changez de DNS en un clic — Windows, macOS et Linux. Écrit en Rust, interface native GPU avec [GPUI](https://www.gpui.rs).
+**English** · [Français](README.fr.md)
 
-Fournisseurs et variantes :
+Switch your DNS in one click — Windows, macOS and Linux. Written in Rust, with a native GPU-accelerated interface built on [GPUI](https://www.gpui.rs).
 
-| Fournisseur | Variantes |
+## Providers and variants
+
+| Provider | Variants |
 |---|---|
-| **Cloudflare** | Standard · Sécurité (malwares) · Famille (malwares + adulte) |
-| **Quad9** | Recommandé · Sans blocage · Avec ECS |
-| **AdGuard** | Par défaut · Sans filtrage · Famille |
+| **Cloudflare** | Standard · Security (malware) · Family (malware + adult content) |
+| **Quad9** | Recommended · Unfiltered · With ECS |
+| **AdGuard** | Default · Non-filtering · Family |
 | **OpenDNS** | Standard · FamilyShield |
 | **Google** | Standard |
 
-Cliquez sur un fournisseur pour voir ses variantes, puis sur **Appliquer**. « Revenir au DNS automatique » rétablit le DHCP.
+Click a provider to see its variants, then click **Apply**. "Revert to automatic DNS" restores DHCP.
 
-## Fonctionnement
+## How it works
 
-Le DNS est appliqué à toutes les connexions actives, avec les outils natifs :
+DNS is applied to every active connection using each OS's native tools:
 
-| OS | Commande | Élévation |
+| OS | Command | Elevation |
 |---|---|---|
-| Windows | `Set-DnsClientServerAddress` (PowerShell) | manifeste « administrateur » (UAC) |
-| macOS | `networksetup -setdnsservers` | invite mot de passe (osascript) |
-| Linux | `nmcli` (NetworkManager) ou `resolvectl` (systemd-resolved) | `pkexec` (polkit) |
+| Windows | `Set-DnsClientServerAddress` (PowerShell) | "administrator" manifest (UAC) |
+| macOS | `networksetup -setdnsservers` | password prompt (osascript) |
+| Linux | `nmcli` (NetworkManager) or `resolvectl` (systemd-resolved) | `pkexec` (polkit) |
 
-L'option « Inclure IPv6 » ajoute les adresses IPv6 de la variante (désactivée par défaut).
+"Include IPv6" adds the variant's IPv6 addresses (off by default).
 
-## Compiler
+## Build
 
-Rust **1.100 ou plus récent** (requis par GPUI).
+Requires Rust **1.100 or newer** (needed by GPUI).
 
 ```sh
 cargo run --release
 cargo test
 ```
 
-Linux : `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libx11-xcb-dev libxcb1-dev libvulkan-dev` (noms Debian/Ubuntu) et un pilote Vulkan.
+Linux: `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libx11-xcb-dev libxcb1-dev libvulkan-dev` (Debian/Ubuntu package names) and a Vulkan driver.
 
-## Publier une version
+## Release
 
-`git tag v0.1.0 && git push --tags` : GitHub Actions construit et joint les binaires à la release.
+`git tag v0.1.0 && git push --tags`: GitHub Actions builds the binaries and attaches them to the release.
 
-## Licence
+## License
 
 Apache-2.0
