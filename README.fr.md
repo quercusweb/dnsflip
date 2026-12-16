@@ -8,11 +8,20 @@ Changez de DNS en un clic — Windows, macOS et Linux. Écrit en Rust, avec une 
 
 | Fournisseur | Variantes |
 |---|---|
-| **Cloudflare** | Standard · Sécurité (malwares) · Famille (malwares + adulte) |
+| **Cloudflare** | Standard · Sécurité · Famille |
+| **Google** | Standard |
 | **Quad9** | Recommandé · Sans blocage · Avec ECS |
 | **AdGuard** | Par défaut · Sans filtrage · Famille |
-| **OpenDNS** | Standard · FamilyShield |
-| **Google** | Standard |
+| **OpenDNS** | Home · FamilyShield |
+| **CleanBrowsing** | Security · Adult · Family |
+| **CIRA Canadian Shield** | Protected · Family |
+| **Yandex** | Basic · Safe · Family |
+| **UltraDNS** | Public · Family Secure |
+| **Control D** | Non filtrant |
+| **DNS.SB** · **DNS.WATCH** · **Hurricane Electric** | Standard |
+| **Comodo** | Secure DNS |
+
+Uniquement des résolveurs publics gratuits. La liste se filtre par **Sans filtrage / Protection / Famille**.
 
 Cliquez sur un fournisseur pour voir ses variantes, puis sur **Appliquer**. « Revenir au DNS automatique » rétablit le DHCP.
 

@@ -8,11 +8,20 @@ Switch your DNS in one click — Windows, macOS and Linux. Written in Rust, with
 
 | Provider | Variants |
 |---|---|
-| **Cloudflare** | Standard · Security (malware) · Family (malware + adult content) |
+| **Cloudflare** | Standard · Security · Family |
+| **Google** | Standard |
 | **Quad9** | Recommended · Unfiltered · With ECS |
 | **AdGuard** | Default · Non-filtering · Family |
-| **OpenDNS** | Standard · FamilyShield |
-| **Google** | Standard |
+| **OpenDNS** | Home · FamilyShield |
+| **CleanBrowsing** | Security · Adult · Family |
+| **CIRA Canadian Shield** | Protected · Family |
+| **Yandex** | Basic · Safe · Family |
+| **UltraDNS** | Public · Family Secure |
+| **Control D** | Unfiltered |
+| **DNS.SB** · **DNS.WATCH** · **Hurricane Electric** | Standard |
+| **Comodo** | Secure DNS |
+
+Only free public resolvers are included. Filter the list by **Unfiltered / Protection / Family**.
 
 Click a provider to see its variants, then click **Apply**. "Revert to automatic DNS" restores DHCP.
 

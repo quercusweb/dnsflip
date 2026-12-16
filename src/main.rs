@@ -1,7 +1,7 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 use dnsflip::platform::{self, Platform};
-use dnsflip::providers::{identify, PROVIDERS};
+use dnsflip::providers::{identify, Kind, PROVIDERS};
 use gpui::{
     div, prelude::*, px, rgb, size, App, Bounds, Context, FontWeight, Rgba, SharedString,
     Stateful, Window, WindowBounds, WindowOptions,
@@ -25,6 +25,7 @@ struct DnsApp {
     busy: bool,
     current: Vec<IpAddr>,
     expanded: Option<usize>,
+    filter: Option<Kind>,
     status: Option<Result<String, String>>,
 }
 
@@ -36,6 +37,7 @@ impl DnsApp {
             busy: false,
             current: vec![],
             expanded: None,
+            filter: None,
             status: None,
         };
         app.refresh(cx);
@@ -179,11 +181,20 @@ impl Render for DnsApp {
 
         // ---- Liste des fournisseurs (accordéon des variantes)
         let mut list = div().flex_none().flex().flex_col().rounded(px(22.)).bg(rgb(CARD)).overflow_hidden();
+        let filter = self.filter;
+        let mut shown = 0;
         for (i, p) in PROVIDERS.iter().enumerate() {
+            let visible: Vec<usize> = (0..p.variants.len())
+                .filter(|&j| filter.is_none_or(|k| p.variants[j].kind == k))
+                .collect();
+            if visible.is_empty() {
+                continue;
+            }
+            shown += 1;
             let is_active = matches!(active, Some((a, _)) if a == i);
             let open = self.expanded == Some(i);
             let mut block = div().flex().flex_col();
-            if i > 0 {
+            if shown > 1 {
                 block = block.border_t_1().border_color(rgb(LINE));
             }
             let row = div()
@@ -231,13 +242,14 @@ impl Render for DnsApp {
                         .bg(rgb(LINE))
                         .text_size(px(11.))
                         .text_color(rgb(INK))
-                        .child(p.variants.len().to_string()),
+                        .child(visible.len().to_string()),
                 )
                 .child(div().flex_none().w(px(14.)).text_color(rgb(MUTED)).child(if open { "−" } else { "+" }));
             block = block.child(row);
 
             if open {
-                for (j, v) in p.variants.iter().enumerate() {
+                for j in visible.iter().copied() {
+                    let v = &p.variants[j];
                     let is_cur = active == Some((i, j));
                     let label = if p.variants.len() > 1 { format!("{} · {}", p.name, v.name) } else { p.name.to_string() };
                     let ipv6 = self.ipv6;
@@ -268,7 +280,30 @@ impl Render for DnsApp {
                                     .flex_1()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_size(px(13.)).text_color(rgb(INK)).child(v.name))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(div().text_size(px(13.)).text_color(rgb(INK)).child(v.name))
+                                            .child(
+                                                div()
+                                                    .px(px(6.))
+                                                    .rounded_full()
+                                                    .bg(match v.kind {
+                                                        Kind::Open => rgb(LINE),
+                                                        Kind::Protection => rgb(PEACH),
+                                                        Kind::Family => rgb(INK),
+                                                    })
+                                                    .text_size(px(9.))
+                                                    .text_color(match v.kind {
+                                                        Kind::Open => rgb(MUTED),
+                                                        Kind::Protection => rgb(ORANGE),
+                                                        Kind::Family => rgb(0xFFFFFF),
+                                                    })
+                                                    .child(v.kind.label()),
+                                            ),
+                                    )
                                     .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(v.desc))
                                     .child(div().text_size(px(10.)).text_color(rgb(0xBDBBB8)).child(ips)),
                             )
@@ -277,6 +312,33 @@ impl Render for DnsApp {
                 }
             }
             list = list.child(block);
+        }
+
+        // ---- Filtres par catégorie
+        let mut chips = div().flex_none().flex().gap_2();
+        for (n, (label, kind)) in [("Tous", None)]
+            .into_iter()
+            .chain(Kind::ALL.iter().map(|k| (k.label(), Some(*k))))
+            .enumerate()
+        {
+            let sel = self.filter == kind;
+            chips = chips.child(
+                div()
+                    .id(("chip", n))
+                    .px_3()
+                    .py(px(5.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .bg(if sel { rgb(INK) } else { rgb(CARD) })
+                    .text_color(if sel { rgb(0xFFFFFF) } else { rgb(MUTED) })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.filter = kind;
+                        this.expanded = None;
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
         }
 
         // ---- Interrupteur IPv6
@@ -373,8 +435,9 @@ impl Render for DnsApp {
                             .flex()
                             .justify_between()
                             .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Fournisseurs"))
-                            .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(format!("{}", PROVIDERS.len()))),
+                            .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(PROVIDERS.len().to_string())),
                     )
+                    .child(chips)
                     .child(list)
                     .child(toggle),
             )
