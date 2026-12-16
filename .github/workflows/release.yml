@@ -36,3 +36,29 @@ jobs:
           files: ${{ matrix.name }}
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           generate_release_notes: true
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - run: cargo build --release --target aarch64-apple-darwin
+      - run: cargo build --release --target x86_64-apple-darwin
+      - name: Application .app universelle (Apple Silicon + Intel)
+        run: |
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${VERSION#v}"
+          mkdir -p DNSflip.app/Contents/MacOS
+          lipo -create -output DNSflip.app/Contents/MacOS/dnsflip \
+            target/aarch64-apple-darwin/release/dnsflip \
+            target/x86_64-apple-darwin/release/dnsflip
+          sed "s/VERSION/$VERSION/g" packaging/Info.plist > DNSflip.app/Contents/Info.plist
+          codesign --force --deep --sign - DNSflip.app
+          ditto -c -k --keepParent DNSflip.app dnsflip-macos-universal.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dnsflip-macos-universal.zip
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: true

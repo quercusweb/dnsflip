@@ -41,6 +41,10 @@ DNS is applied to every active connection using each OS's native tools:
 
 The release `dnsflip-windows-x86_64.exe` is a single, self-contained file: no installer, no extra runtime. Download it, double-click, accept the administrator prompt. It stores nothing on your PC.
 
+## macOS
+
+Download `dnsflip-macos-universal.zip` (Apple Silicon and Intel), unzip, and move `DNSflip.app` to Applications. The app is not notarized: on first launch, right-click it → **Open** → **Open**. Changing the DNS asks for your password.
+
 ## Build
 
 Requires Rust **1.100 or newer** (needed by GPUI).

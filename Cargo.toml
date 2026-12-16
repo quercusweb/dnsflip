@@ -26,3 +26,7 @@ strip = true
 [dependencies]
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
+
+# macOS : shaders Metal compilés à l'exécution (pas besoin du compilateur Metal de Xcode au build).
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders"] }
