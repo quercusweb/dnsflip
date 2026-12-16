@@ -113,13 +113,14 @@ impl Render for DnsApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = identify(&self.current);
 
-        // ---- Titre à deux tons
+        // ---- Titre
         let header = div()
             .flex_none()
             .flex()
-            .flex_col()
-            .child(div().text_size(px(30.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(INK)).child("DNS"))
-            .child(div().text_size(px(30.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xBDBBB8)).child("en un clic"));
+            .text_size(px(30.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(div().text_color(rgb(INK)).child("DNS"))
+            .child(div().text_color(rgb(ORANGE)).child("flip"));
 
         // ---- Carte noire : DNS actuel
         let (name, variant) = match active {
