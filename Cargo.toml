@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.100"
 description = "Changez de DNS en un clic (Windows, macOS, Linux)"
 license = "MIT"
-repository = "https://github.com/OWNER/dnsflip"
+repository = "https://github.com/quercusweb/dnsflip"
 readme = "README.md"
 
 [lib]
