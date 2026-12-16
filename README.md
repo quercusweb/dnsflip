@@ -1,8 +1,18 @@
 # dnsflip
 
-Changez de DNS en un clic — Windows, macOS et Linux. Écrit en Rust (une seule petite application, sans runtime).
+Changez de DNS en un clic — Windows, macOS et Linux. Écrit en Rust, interface native GPU avec [GPUI](https://www.gpui.rs).
 
-Fournisseurs : **Cloudflare**, **Quad9**, **AdGuard**, **OpenDNS**, **Google**, plus un retour à l'**automatique (DHCP)**.
+Fournisseurs et variantes :
+
+| Fournisseur | Variantes |
+|---|---|
+| **Cloudflare** | Standard · Sécurité (malwares) · Famille (malwares + adulte) |
+| **Quad9** | Recommandé · Sans blocage · Avec ECS |
+| **AdGuard** | Par défaut · Sans filtrage · Famille |
+| **OpenDNS** | Standard · FamilyShield |
+| **Google** | Standard |
+
+Cliquez sur un fournisseur pour voir ses variantes, puis sur **Appliquer**. « Revenir au DNS automatique » rétablit le DHCP.
 
 ## Fonctionnement
 
@@ -14,20 +24,22 @@ Le DNS est appliqué à toutes les connexions actives, avec les outils natifs :
 | macOS | `networksetup -setdnsservers` | invite mot de passe (osascript) |
 | Linux | `nmcli` (NetworkManager) ou `resolvectl` (systemd-resolved) | `pkexec` (polkit) |
 
-L'option « Inclure IPv6 » ajoute les adresses IPv6 des fournisseurs (désactivée par défaut).
+L'option « Inclure IPv6 » ajoute les adresses IPv6 de la variante (désactivée par défaut).
 
 ## Compiler
+
+Rust **1.100 ou plus récent** (requis par GPUI).
 
 ```sh
 cargo run --release
 cargo test
 ```
 
-Linux : prérequis `libxkbcommon-dev libwayland-dev libx11-dev` (selon la distribution).
+Linux : `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libx11-xcb-dev libxcb1-dev libvulkan-dev` (noms Debian/Ubuntu) et un pilote Vulkan.
 
 ## Publier une version
 
-`git tag v0.1.0 && git push --tags` : le workflow GitHub Actions construit et joint les binaires à la release.
+`git tag v0.1.0 && git push --tags` : GitHub Actions construit et joint les binaires à la release.
 
 ## Licence
 
