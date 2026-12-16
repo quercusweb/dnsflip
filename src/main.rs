@@ -3,10 +3,11 @@
 use dnsflip::platform::{self, Platform};
 use dnsflip::providers::{identify, Kind, PROVIDERS};
 use gpui::{
-    div, prelude::*, px, rgb, size, App, Bounds, Context, FontWeight, Rgba, SharedString,
+    div, ease_out_quint, prelude::*, pulsating_between, px, rgb, size, Animation, AnimationExt, App, Bounds, Context, FontWeight, Rgba, SharedString,
     Stateful, Window, WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
+use std::time::Duration;
 use std::net::IpAddr;
 
 // Palette (mode clair : fond crème, cartes noires, accent orange)
@@ -18,6 +19,7 @@ const LINE: u32 = 0xECEBE9;
 const ORANGE: u32 = 0xFF4F1F;
 const PEACH: u32 = 0xFFEDE6;
 const RED: u32 = 0xD94B3B;
+const GREEN: u32 = 0x35C46A;
 
 struct DnsApp {
     platform: Platform,
@@ -143,6 +145,38 @@ impl Render for DnsApp {
         let dots = div().flex().gap(px(5.)).children((0..30).map(move |n| {
             div().size(px(5.)).rounded_full().bg(if n < lit { rgb(ORANGE) } else { rgb(0x3A3A3A) })
         }));
+        // LED verte : s'allume doucement quand un DNS connu est appliqué.
+        let led = if active.is_some() {
+            div()
+                .flex_none()
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(dim(GREEN, 0.18))
+                .child(div().size(px(8.)).rounded_full().bg(rgb(GREEN)))
+                .with_animation(
+                    "led-on",
+                    Animation::new(Duration::from_millis(2400))
+                        .repeat()
+                        .with_easing(pulsating_between(0.55, 1.0)),
+                    |el, t| el.opacity(t),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex_none()
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(dim(0xFFFFFF, 0.06))
+                .child(div().size(px(8.)).rounded_full().bg(rgb(0x3A3A3A)))
+                .into_any_element()
+        };
+        let hero_key = format!("hero-{name}-{}", variant.unwrap_or(""));
         let hero = div()
             .flex_none()
             .flex()
@@ -171,10 +205,23 @@ impl Render for DnsApp {
             .child(
                 div()
                     .flex()
-                    .items_baseline()
-                    .gap_2()
-                    .child(div().text_size(px(32.)).font_weight(FontWeight::MEDIUM).text_color(rgb(0xFFFFFF)).child(name))
-                    .children(variant.map(|v| div().text_size(px(20.)).text_color(rgb(0x6F6D6A)).child(v))),
+                    .items_center()
+                    .gap_3()
+                    .child(led)
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .gap_2()
+                            .child(div().text_size(px(32.)).font_weight(FontWeight::MEDIUM).text_color(rgb(0xFFFFFF)).child(name))
+                            .children(variant.map(|v| div().pb(px(5.)).text_size(px(17.)).text_color(rgb(0x6F6D6A)).child(v)))
+                            // Le nom apparaît en fondu quand le DNS change.
+                            .with_animation(
+                                SharedString::from(hero_key),
+                                Animation::new(Duration::from_millis(450)).with_easing(ease_out_quint()),
+                                |el, t| el.opacity(t).mt(px(8. * (1. - t))),
+                            ),
+                    ),
             )
             .child(dots)
             .child(div().text_size(px(11.)).text_color(rgb(0x8A8885)).child(ips));
@@ -307,7 +354,12 @@ impl Render for DnsApp {
                                     .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(v.desc))
                                     .child(div().text_size(px(10.)).text_color(rgb(0xBDBBB8)).child(ips)),
                             )
-                            .child(btn),
+                            .child(btn)
+                            .with_animation(
+                                ("open", i * 10 + j),
+                                Animation::new(Duration::from_millis(180 + 50 * j as u64)).with_easing(ease_out_quint()),
+                                |el, t| el.opacity(t),
+                            ),
                     );
                 }
             }
@@ -378,6 +430,7 @@ impl Render for DnsApp {
             );
 
         // ---- Bandeau de statut
+        let busy = self.busy;
         let status = if self.busy {
             Some((PEACH, ORANGE, "Application en cours…".to_string()))
         } else {
@@ -450,7 +503,26 @@ impl Render for DnsApp {
                     .pb(px(20.))
                     .pt_2()
                     .children(status.map(|(bg, fg, msg)| {
-                        div().px_3().py_2().rounded(px(14.)).bg(rgb(bg)).text_size(px(12.)).text_color(rgb(fg)).child(msg)
+                        let base = div().px_3().py_2().rounded(px(14.)).bg(rgb(bg)).text_size(px(12.)).text_color(rgb(fg));
+                        if busy {
+                            // Pulsation douce pendant l'application.
+                            base.child(msg)
+                                .with_animation(
+                                    "busy",
+                                    Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.45, 1.0)),
+                                    |el, t| el.opacity(t),
+                                )
+                                .into_any_element()
+                        } else {
+                            // Le résultat apparaît en fondu.
+                            base.child(msg.clone())
+                                .with_animation(
+                                    SharedString::from(format!("status-{msg}")),
+                                    Animation::new(Duration::from_millis(300)).with_easing(ease_out_quint()),
+                                    |el, t| el.opacity(t).mb(px(6. * (1. - t))),
+                                )
+                                .into_any_element()
+                        }
                     }))
                     .child(auto),
             )
