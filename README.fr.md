@@ -37,6 +37,10 @@ Le DNS est appliqué à toutes les connexions actives, avec les outils natifs :
 
 « Inclure IPv6 » ajoute les adresses IPv6 de la variante (désactivé par défaut).
 
+## Portable sous Windows
+
+Le fichier `dnsflip-windows-x86_64.exe` de la release est autonome : aucune installation ni runtime supplémentaire. Téléchargez-le, double-cliquez, acceptez l'invite administrateur. Il ne stocke rien sur votre PC.
+
 ## Compiler
 
 Rust **1.100 ou plus récent** (requis par GPUI).
