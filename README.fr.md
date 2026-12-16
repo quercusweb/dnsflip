@@ -31,7 +31,7 @@ Le DNS est appliqué à toutes les connexions actives, avec les outils natifs :
 
 | OS | Commande | Élévation |
 |---|---|---|
-| Windows | `Set-DnsClientServerAddress` (PowerShell) | manifeste « administrateur » (UAC) |
+| Windows | `Set-DnsClientServerAddress` (PowerShell) | se relance en administrateur (invite UAC) |
 | macOS | `networksetup -setdnsservers` | invite mot de passe (osascript) |
 | Linux | `nmcli` (NetworkManager) ou `resolvectl` (systemd-resolved) | `pkexec` (polkit) |
 

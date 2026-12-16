@@ -27,4 +27,4 @@ jobs:
           ext=""; [[ "${{ matrix.os }}" == windows* ]] && ext=".exe"
           cp "target/${{ matrix.target }}/release/dnsflip$ext" "${{ matrix.name }}"
       - uses: softprops/action-gh-release@v2
-        with: { files: "${{ matrix.name }}" }
+        with: { files: "${{ matrix.name }}", generate_release_notes: true }

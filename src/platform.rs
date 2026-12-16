@@ -123,6 +123,26 @@ pub fn build(platform: Platform, targets: &[Target], servers: Option<&[IpAddr]>)
 
 // ---------------------------------------------------------------- exécution
 
+/// Windows : si l'application n'est pas administrateur, la relance avec l'invite UAC.
+/// Renvoie `false` quand il faut quitter (une instance élevée a été lancée).
+pub fn ensure_elevated() -> bool {
+    if !cfg!(target_os = "windows") {
+        return true;
+    }
+    // `fltmc` ne réussit que pour un administrateur.
+    if base_command("fltmc").output().is_ok_and(|o| o.status.success()) {
+        return true;
+    }
+    let Ok(exe) = std::env::current_exe() else { return true };
+    let exe = exe.to_string_lossy().replace('\'', "''");
+    let started = base_command("powershell")
+        .args(["-NoProfile", "-Command", &format!("Start-Process -FilePath '{exe}' -Verb RunAs")])
+        .status()
+        .is_ok_and(|s| s.success());
+    // Si l'utilisateur refuse l'UAC, on continue : l'erreur sera affichée à l'application.
+    !started
+}
+
 fn base_command(prog: &str) -> Command {
     let c = Command::new(prog);
     #[cfg(windows)]
@@ -227,7 +247,7 @@ pub fn current_dns(platform: Platform, targets: &[Target]) -> Vec<IpAddr> {
 /// Exécute le plan avec élévation de privilèges si nécessaire.
 pub fn run(platform: Platform, cmds: &[Cmd]) -> Result<(), String> {
     match platform {
-        // L'exécutable est déjà administrateur (manifeste).
+        // L'application a été relancée en administrateur au démarrage (ensure_elevated).
         Platform::Windows => {
             for c in cmds {
                 let args: Vec<&str> = c.args.iter().map(String::as_str).collect();

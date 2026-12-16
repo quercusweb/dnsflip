@@ -458,6 +458,9 @@ impl Render for DnsApp {
 }
 
 fn main() {
+    if !platform::ensure_elevated() {
+        return;
+    }
     application().run(|cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

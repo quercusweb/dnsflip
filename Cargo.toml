@@ -16,9 +16,6 @@ path = "src/lib.rs"
 name = "dnsflip"
 path = "src/main.rs"
 
-[build-dependencies]
-embed-resource = "3.0.12"
-
 [profile.release]
 opt-level = "z"
 lto = true
