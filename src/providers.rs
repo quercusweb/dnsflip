@@ -171,10 +171,44 @@ pub const PROVIDERS: &[Provider] = &[
     },
 ];
 
+/// Vrai pour une adresse locale (box, routeur, boucle locale, lien local).
+pub fn is_local(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
+        IpAddr::V6(a) => {
+            let seg = a.segments()[0];
+            a.is_loopback() || (seg & 0xffc0) == 0xfe80 || (seg & 0xfe00) == 0xfc00 || seg == 0xfec0
+        }
+    }
+}
+
+/// Adresses utiles pour reconnaître un fournisseur : toutes les IPv4, et les IPv6
+/// qui appartiennent à un fournisseur connu. Les IPv6 de la box (souvent présentes
+/// même quand on a réglé l'IPv4) sont ignorées.
+pub fn relevant(detected: &[IpAddr]) -> Vec<IpAddr> {
+    let known: Vec<IpAddr> = PROVIDERS
+        .iter()
+        .flat_map(|p| p.variants)
+        .flat_map(|v| v.servers(true))
+        .collect();
+    detected
+        .iter()
+        .copied()
+        .filter(|ip| ip.is_ipv4() || known.contains(ip))
+        .collect()
+}
+
+/// Vrai si les DNS détectés viennent du réseau (box, routeur, DHCP) et non d'un choix.
+pub fn is_automatic(detected: &[IpAddr]) -> bool {
+    let r = relevant(detected);
+    r.iter().all(is_local)
+}
+
 /// Fournisseur et variante correspondant aux DNS détectés.
 pub fn identify(detected: &[IpAddr]) -> Option<(usize, usize)> {
+    let r = relevant(detected);
     PROVIDERS.iter().enumerate().find_map(|(i, p)| {
-        p.variants.iter().position(|v| v.matches(detected)).map(|j| (i, j))
+        p.variants.iter().position(|v| v.matches(&r)).map(|j| (i, j))
     })
 }
 
@@ -208,5 +242,24 @@ mod tests {
         assert_eq!(identify(&fam), Some((3, 2)));
         assert!(identify(&[]).is_none());
         assert!(identify(&["192.168.1.1".parse().unwrap()]).is_none());
+    }
+
+    #[test]
+    fn ignores_router_ipv6() {
+        // Cas réel (Windows) : IPv4 AdGuard + IPv6 de la box restées en place.
+        let d: Vec<IpAddr> = ["94.140.14.14", "94.140.15.15", "2a01:cb19:9580:1800:ca7f:2bff:feab:ebc0", "fe80::ca7f:2bff:feab:ebc0"]
+            .iter().map(|s| s.parse().unwrap()).collect();
+        assert_eq!(identify(&d), Some((3, 0)));
+        assert!(!is_automatic(&d));
+    }
+
+    #[test]
+    fn automatic_when_router_dns() {
+        let d: Vec<IpAddr> = ["192.168.1.1", "2a01:cb19:9580:1800:ca7f:2bff:feab:ebc0", "fe80::1"]
+            .iter().map(|s| s.parse().unwrap()).collect();
+        assert!(identify(&d).is_none());
+        assert!(is_automatic(&d));
+        assert!(is_automatic(&[]));
+        assert!(!is_automatic(&["9.9.9.9".parse().unwrap()]));
     }
 }

@@ -1,10 +1,10 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 use dnsflip::platform::{self, Platform};
-use dnsflip::providers::{identify, Kind, PROVIDERS};
+use dnsflip::providers::{identify, is_automatic, is_local, relevant, Kind, PROVIDERS};
 use gpui::{
     div, ease_out_quint, prelude::*, pulsating_between, px, rgb, size, Animation, AnimationExt, App, Bounds, Context, FontWeight, Rgba, SharedString,
-    Stateful, Window, WindowBounds, WindowOptions,
+    ElementId, Stateful, Window, WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
 use std::time::Duration;
@@ -28,6 +28,9 @@ struct DnsApp {
     current: Vec<IpAddr>,
     expanded: Option<usize>,
     filter: Option<Kind>,
+    /// Dernier DNS appliqué par l'app (affiché même si la détection système est ambiguë).
+    selected: Option<(usize, usize)>,
+    ipv6_touched: bool,
     status: Option<Result<String, String>>,
 }
 
@@ -40,6 +43,8 @@ impl DnsApp {
             current: vec![],
             expanded: None,
             filter: None,
+            selected: None,
+            ipv6_touched: false,
             status: None,
         };
         app.refresh(cx);
@@ -64,7 +69,7 @@ impl DnsApp {
     }
 
     /// `servers = None` : retour au DNS automatique.
-    fn apply(&mut self, label: String, servers: Option<Vec<IpAddr>>, cx: &mut Context<Self>) {
+    fn apply(&mut self, label: String, servers: Option<Vec<IpAddr>>, sel: Option<(usize, usize)>, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -83,6 +88,9 @@ impl DnsApp {
             let (res, current) = task.await;
             this.update(cx, |this, cx| {
                 this.busy = false;
+                if res.is_ok() {
+                    this.selected = sel;
+                }
                 this.status = Some(res);
                 this.current = current;
                 cx.notify();
@@ -113,9 +121,37 @@ fn dim(c: u32, a: f32) -> Rgba {
     c
 }
 
+fn ease(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
+}
+
+/// Entrée en fondu + glissement vers le haut, avec un délai (ms) pour l'effet d'escalier.
+fn rise<E: Styled + IntoElement + 'static>(el: E, key: impl Into<ElementId>, delay: u64) -> impl IntoElement {
+    let dur = 420u64;
+    let total = delay + dur;
+    el.with_animation(
+        key,
+        Animation::new(Duration::from_millis(total)),
+        move |el, t| {
+            let local = ((t * total as f32 - delay as f32) / dur as f32).clamp(0., 1.);
+            let e = ease(local);
+            el.opacity(e).mt(px(14. * (1. - e)))
+        },
+    )
+}
+
+fn mix(a: u32, b: u32, t: f32) -> Rgba {
+    let (a, b) = (rgb(a), rgb(b));
+    Rgba { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: 1. }
+}
+
+fn dots(color: impl Fn(usize) -> Rgba) -> gpui::Div {
+    div().flex().gap(px(5.)).children((0..30).map(move |n| div().size(px(5.)).rounded_full().bg(color(n))))
+}
+
 impl Render for DnsApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = identify(&self.current);
+        let active = identify(&self.current).or(self.selected);
 
         // ---- Titre
         let header = div()
@@ -125,6 +161,7 @@ impl Render for DnsApp {
             .font_weight(FontWeight::SEMIBOLD)
             .child(div().text_color(rgb(INK)).child("DNS"))
             .child(div().text_color(rgb(ORANGE)).child("flip"));
+        let header = rise(header, "header-in", 0);
 
         // ---- Carte noire : DNS actuel
         let (name, variant) = match active {
@@ -133,51 +170,130 @@ impl Render for DnsApp {
                 let v = (p.variants.len() > 1).then(|| p.variants[j].name);
                 (p.name.to_string(), v)
             }
-            None if self.current.is_empty() => ("Automatique".to_string(), None),
+            None if is_automatic(&self.current) => ("Automatique".to_string(), None),
             None => ("Personnalisé".to_string(), None),
         };
-        let ips = if self.current.is_empty() {
-            "Fourni par votre réseau (DHCP)".to_string()
-        } else {
-            self.current.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("  ·  ")
+        let ips = match active {
+            Some((i, j)) => PROVIDERS[i].variants[j].servers(false).iter().map(|x| x.to_string()).collect::<Vec<_>>().join("  ·  "),
+            None => {
+                let mut r = relevant(&self.current);
+                if r.is_empty() {
+                    r = self.current.iter().copied().filter(|ip| !is_local(ip) || ip.is_ipv4()).collect();
+                }
+                if r.is_empty() {
+                    "Fourni par votre réseau (DHCP)".to_string()
+                } else {
+                    r.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("  ·  ")
+                }
+            }
         };
+        let hero_key = format!("hero-{name}-{}", variant.unwrap_or(""));
         let lit = if active.is_some() { 9 } else { 0 };
-        let dots = div().flex().gap(px(5.)).children((0..30).map(move |n| {
-            div().size(px(5.)).rounded_full().bg(if n < lit { rgb(ORANGE) } else { rgb(0x3A3A3A) })
-        }));
-        // LED verte : s'allume doucement quand un DNS connu est appliqué.
+        let dots_row: gpui::AnyElement = if self.busy {
+            // Balayage pendant l'application.
+            dots(|_| rgb(0x3A3A3A))
+                .with_animation(
+                    "scan",
+                    Animation::new(Duration::from_millis(1100)).repeat(),
+                    |_, t| {
+                        let pos = t * 34.;
+                        dots(move |n| {
+                            let d = (n as f32 - pos).abs();
+                            mix(0x3A3A3A, ORANGE, (1. - d / 4.).clamp(0., 1.))
+                        })
+                    },
+                )
+                .into_any_element()
+        } else if lit > 0 {
+            // Les points s'allument un à un quand un DNS est appliqué.
+            dots(|_| rgb(0x3A3A3A))
+                .with_animation(
+                    SharedString::from(format!("fill-{hero_key}")),
+                    Animation::new(Duration::from_millis(900)),
+                    move |_, t| {
+                        let n = (ease(t) * lit as f32).ceil() as usize;
+                        dots(move |i| if i < n { rgb(ORANGE) } else { rgb(0x3A3A3A) })
+                    },
+                )
+                .into_any_element()
+        } else {
+            dots(|_| rgb(0x3A3A3A)).into_any_element()
+        };
+
+        // LED verte avec halo et onde qui se propage quand un DNS connu est actif.
         let led = if active.is_some() {
             div()
                 .flex_none()
-                .size(px(18.))
+                .relative()
+                .size(px(30.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
-                .bg(dim(GREEN, 0.18))
-                .child(div().size(px(8.)).rounded_full().bg(rgb(GREEN)))
-                .with_animation(
-                    "led-on",
-                    Animation::new(Duration::from_millis(2400))
-                        .repeat()
-                        .with_easing(pulsating_between(0.55, 1.0)),
-                    |el, t| el.opacity(t),
+                .child(
+                    div()
+                        .absolute()
+                        .size(px(12.))
+                        .top(px(9.))
+                        .left(px(9.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(GREEN))
+                        .with_animation(
+                            "led-ping",
+                            Animation::new(Duration::from_millis(2200)).repeat(),
+                            |el, t| {
+                                let e = ease(t);
+                                let size = 12. + 18. * e;
+                                let off = (30. - size) / 2.;
+                                el.size(px(size)).top(px(off)).left(px(off)).opacity((1. - e) * 0.7)
+                            },
+                        ),
+                )
+                .child(
+                    div()
+                        .size(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(dim(GREEN, 0.2))
+                        .child(div().size(px(8.)).rounded_full().bg(rgb(GREEN)))
+                        .with_animation(
+                            "led-glow",
+                            Animation::new(Duration::from_millis(1800))
+                                .repeat()
+                                .with_easing(pulsating_between(0.5, 1.0)),
+                            |el, t| el.opacity(t),
+                        ),
                 )
                 .into_any_element()
         } else {
             div()
                 .flex_none()
-                .size(px(18.))
+                .size(px(30.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_full()
-                .bg(dim(0xFFFFFF, 0.06))
-                .child(div().size(px(8.)).rounded_full().bg(rgb(0x3A3A3A)))
+                .child(
+                    div()
+                        .size(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(dim(0xFFFFFF, 0.06))
+                        .child(div().size(px(8.)).rounded_full().bg(rgb(0x3A3A3A))),
+                )
                 .into_any_element()
         };
-        let hero_key = format!("hero-{name}-{}", variant.unwrap_or(""));
-        let hero = div()
+        let pill_text = if active.is_some() {
+            "Actif"
+        } else if is_automatic(&self.current) {
+            "DHCP"
+        } else {
+            "Manuel"
+        };
+        let hero_card = div()
             .flex_none()
             .flex()
             .flex_col()
@@ -199,14 +315,14 @@ impl Render for DnsApp {
                             .bg(if active.is_some() { dim(ORANGE, 0.2) } else { dim(0xFFFFFF, 0.12) })
                             .text_size(px(11.))
                             .text_color(if active.is_some() { rgb(ORANGE) } else { rgb(0xBDBBB8) })
-                            .child(if active.is_some() { "Actif" } else { "Non détecté" }),
+                            .child(pill_text),
                     ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .child(led)
                     .child(
                         div()
@@ -217,19 +333,39 @@ impl Render for DnsApp {
                             .children(variant.map(|v| div().pb(px(5.)).text_size(px(17.)).text_color(rgb(0x6F6D6A)).child(v)))
                             // Le nom apparaît en fondu quand le DNS change.
                             .with_animation(
-                                SharedString::from(hero_key),
-                                Animation::new(Duration::from_millis(450)).with_easing(ease_out_quint()),
-                                |el, t| el.opacity(t).mt(px(8. * (1. - t))),
+                                SharedString::from(hero_key.clone()),
+                                Animation::new(Duration::from_millis(500)),
+                                |el, t| {
+                                    let e = ease(t);
+                                    el.opacity(e).mt(px(10. * (1. - e)))
+                                },
                             ),
                     ),
             )
-            .child(dots)
-            .child(div().text_size(px(11.)).text_color(rgb(0x8A8885)).child(ips));
+            .child(dots_row)
+            .child(div().text_size(px(11.)).text_color(rgb(0x8A8885)).child(ips))
+            // Flash vert discret quand un nouveau DNS est appliqué.
+            .with_animation(
+                SharedString::from(format!("flash-{hero_key}")),
+                Animation::new(Duration::from_millis(1200)),
+                move |el, t| {
+                    if lit > 0 {
+                        el.bg(mix(0x17382A, INK, ease(t)))
+                    } else {
+                        el
+                    }
+                },
+            );
+        let hero = rise(div().flex_none().child(hero_card), "hero-in", 70);
 
         // ---- Liste des fournisseurs (accordéon des variantes)
-        let mut list = div().flex_none().flex().flex_col().rounded(px(22.)).bg(rgb(CARD)).overflow_hidden();
+        let mut list = div().flex_none().flex().flex_col().rounded(px(22.)).overflow_hidden();
         let filter = self.filter;
         let mut shown = 0;
+        let total_shown = PROVIDERS
+            .iter()
+            .filter(|p| p.variants.iter().any(|v| filter.is_none_or(|k| v.kind == k)))
+            .count();
         for (i, p) in PROVIDERS.iter().enumerate() {
             let visible: Vec<usize> = (0..p.variants.len())
                 .filter(|&j| filter.is_none_or(|k| p.variants[j].kind == k))
@@ -240,7 +376,13 @@ impl Render for DnsApp {
             shown += 1;
             let is_active = matches!(active, Some((a, _)) if a == i);
             let open = self.expanded == Some(i);
-            let mut block = div().flex().flex_col();
+            let mut block = div().flex().flex_col().bg(rgb(CARD));
+            if shown == 1 {
+                block = block.rounded_tl(px(22.)).rounded_tr(px(22.));
+            }
+            if shown == total_shown {
+                block = block.rounded_bl(px(22.)).rounded_br(px(22.));
+            }
             if shown > 1 {
                 block = block.border_t_1().border_color(rgb(LINE));
             }
@@ -309,7 +451,7 @@ impl Render for DnsApp {
                     };
                     if !is_cur {
                         btn = btn.on_click(cx.listener(move |this, _, _, cx| {
-                            this.apply(label.clone(), Some(servers.clone()), cx);
+                            this.apply(label.clone(), Some(servers.clone()), Some((i, j)), cx);
                         }));
                     }
                     block = block.child(
@@ -357,13 +499,16 @@ impl Render for DnsApp {
                             .child(btn)
                             .with_animation(
                                 ("open", i * 10 + j),
-                                Animation::new(Duration::from_millis(180 + 50 * j as u64)).with_easing(ease_out_quint()),
-                                |el, t| el.opacity(t),
+                                Animation::new(Duration::from_millis(260 + 70 * j as u64)),
+                                |el, t| {
+                                    let e = ease(t);
+                                    el.opacity(e).mt(px(10. * (1. - e)))
+                                },
                             ),
                     );
                 }
             }
-            list = list.child(block);
+            list = list.child(rise(block, ("row-in", i), 220 + 45 * shown as u64));
         }
 
         // ---- Filtres par catégorie
@@ -393,8 +538,22 @@ impl Render for DnsApp {
             );
         }
 
-        // ---- Interrupteur IPv6
+        // ---- Interrupteur IPv6 (la pastille glisse)
         let on = self.ipv6;
+        let knob = div().size(px(22.)).rounded_full().bg(rgb(0xFFFFFF));
+        let knob: gpui::AnyElement = if self.ipv6_touched {
+            knob.with_animation(
+                ("knob", on as usize),
+                Animation::new(Duration::from_millis(240)),
+                move |el, t| {
+                    let e = ease(t);
+                    el.ml(px(if on { 18. * e } else { 18. * (1. - e) }))
+                },
+            )
+            .into_any_element()
+        } else {
+            knob.ml(px(if on { 18. } else { 0. })).into_any_element()
+        };
         let toggle = div()
             .id("ipv6")
             .flex_none()
@@ -408,6 +567,7 @@ impl Render for DnsApp {
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.ipv6 = !this.ipv6;
+                this.ipv6_touched = true;
                 cx.notify();
             }))
             .child(
@@ -425,9 +585,9 @@ impl Render for DnsApp {
                     .rounded_full()
                     .flex()
                     .bg(if on { rgb(ORANGE) } else { rgb(0xD8D6D3) })
-                    .when(on, |d| d.justify_end())
-                    .child(div().size(px(22.)).rounded_full().bg(rgb(0xFFFFFF))),
+                    .child(knob),
             );
+        let toggle = rise(toggle, "toggle-in", 560);
 
         // ---- Bandeau de statut
         let busy = self.busy;
@@ -451,7 +611,7 @@ impl Render for DnsApp {
             .rounded_full()
             .bg(rgb(INK))
             .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| this.apply("automatique (DHCP)".into(), None, cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.apply("automatique (DHCP)".into(), None, None, cx)))
             .child(
                 div()
                     .size(px(40.))
@@ -483,14 +643,16 @@ impl Render for DnsApp {
                     .p(px(20.))
                     .child(header)
                     .child(hero)
-                    .child(
+                    .child(rise(
                         div()
                             .flex()
                             .justify_between()
                             .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Fournisseurs"))
                             .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(PROVIDERS.len().to_string())),
-                    )
-                    .child(chips)
+                        "title-in",
+                        140,
+                    ))
+                    .child(rise(chips, "chips-in", 180))
                     .child(list)
                     .child(toggle),
             )
