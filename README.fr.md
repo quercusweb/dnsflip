@@ -66,4 +66,4 @@ Linux : `libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev 
 
 ## Licence
 
-Apache-2.0
+MIT
