@@ -4,8 +4,9 @@ use dnsflip::platform::{self, Platform};
 use dnsflip::providers::{identify, is_automatic, is_local, relevant, Kind, PROVIDERS};
 use gpui::{
     div, ease_out_quint, prelude::*, pulsating_between, px, rgb, size, Animation, AnimationExt, App, Bounds, Context, FontWeight, Rgba, SharedString,
-    ElementId, Stateful, Window, WindowBounds, WindowOptions,
+    ElementId, ScrollHandle, Stateful, Window, WindowBounds, WindowOptions,
 };
+use gpui::{linear_color_stop, linear_gradient};
 use gpui_platform::application;
 use std::time::Duration;
 use std::net::IpAddr;
@@ -31,6 +32,7 @@ struct DnsApp {
     /// Dernier DNS appliqué par l'app (affiché même si la détection système est ambiguë).
     selected: Option<(usize, usize)>,
     ipv6_touched: bool,
+    scroll: ScrollHandle,
     status: Option<Result<String, String>>,
 }
 
@@ -45,6 +47,7 @@ impl DnsApp {
             filter: None,
             selected: None,
             ipv6_touched: false,
+            scroll: ScrollHandle::new(),
             status: None,
         };
         app.refresh(cx);
@@ -230,6 +233,27 @@ impl Render for DnsApp {
                 .items_center()
                 .justify_center()
                 .child(
+                    // Éclat unique quand un nouveau DNS est appliqué.
+                    div()
+                        .absolute()
+                        .size(px(12.))
+                        .top(px(9.))
+                        .left(px(9.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(GREEN))
+                        .with_animation(
+                            SharedString::from(format!("burst-{hero_key}")),
+                            Animation::new(Duration::from_millis(900)),
+                            |el, t| {
+                                let e = ease(t);
+                                let size = 12. + 52. * e;
+                                let off = (30. - size) / 2.;
+                                el.size(px(size)).top(px(off)).left(px(off)).opacity((1. - e) * 0.9)
+                            },
+                        ),
+                )
+                .child(
                     div()
                         .absolute()
                         .size(px(12.))
@@ -337,7 +361,7 @@ impl Render for DnsApp {
                                 Animation::new(Duration::from_millis(500)),
                                 |el, t| {
                                     let e = ease(t);
-                                    el.opacity(e).mt(px(10. * (1. - e)))
+                                    el.opacity(e).ml(px(36. * (1. - e)))
                                 },
                             ),
                     ),
@@ -349,11 +373,8 @@ impl Render for DnsApp {
                 SharedString::from(format!("flash-{hero_key}")),
                 Animation::new(Duration::from_millis(1200)),
                 move |el, t| {
-                    if lit > 0 {
-                        el.bg(mix(0x17382A, INK, ease(t)))
-                    } else {
-                        el
-                    }
+                    let from = if lit > 0 { 0x1D4D35 } else { 0x2E2E2E };
+                    el.bg(mix(from, INK, ease(t)))
                 },
             );
         let hero = rise(div().flex_none().child(hero_card), "hero-in", 70);
@@ -399,8 +420,8 @@ impl Render for DnsApp {
                     this.expanded = if this.expanded == Some(i) { None } else { Some(i) };
                     cx.notify();
                 }))
-                .child(
-                    div()
+                .child({
+                    let circle = div()
                         .size(px(38.))
                         .flex_none()
                         .flex()
@@ -410,8 +431,20 @@ impl Render for DnsApp {
                         .bg(if is_active { rgb(ORANGE) } else { rgb(INK) })
                         .text_color(rgb(0xFFFFFF))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(p.name.chars().next().unwrap_or('?').to_string()),
-                )
+                        .child(p.name.chars().next().unwrap_or('?').to_string());
+                    if is_active {
+                        // Le fournisseur actif passe du noir à l'orange.
+                        circle
+                            .with_animation(
+                                SharedString::from(format!("act-{hero_key}-{i}")),
+                                Animation::new(Duration::from_millis(600)),
+                                |el, t| el.bg(mix(INK, ORANGE, ease(t))),
+                            )
+                            .into_any_element()
+                    } else {
+                        circle.into_any_element()
+                    }
+                })
                 .child(
                     div()
                         .flex_1()
@@ -589,16 +622,10 @@ impl Render for DnsApp {
             );
         let toggle = rise(toggle, "toggle-in", 560);
 
-        // ---- Bandeau de statut
-        let busy = self.busy;
-        let status = if self.busy {
-            Some((PEACH, ORANGE, "Application en cours…".to_string()))
-        } else {
-            match &self.status {
-                Some(Ok(m)) => Some((PEACH, ORANGE, m.clone())),
-                Some(Err(e)) => Some((0xFBE3DF, RED, e.clone())),
-                None => None,
-            }
+        // ---- Message d'erreur (les succès sont déjà visibles dans la carte noire)
+        let error = match (&self.status, self.busy) {
+            (Some(Err(e)), false) => Some(e.clone()),
+            _ => None,
         };
 
         // ---- Bouton « Automatique »
@@ -623,7 +650,11 @@ impl Render for DnsApp {
                     .text_color(rgb(0xFFFFFF))
                     .child("↺"),
             )
-            .child(div().text_size(px(14.)).text_color(rgb(0xFFFFFF)).child("Revenir au DNS automatique"));
+            .child(div().text_size(px(14.)).text_color(rgb(0xFFFFFF)).child("Revenir au DNS par défaut"));
+
+        let max = self.scroll.max_offset();
+        let off = self.scroll.offset();
+        let more = max.y > px(1.) && -off.y < max.y - px(6.);
 
         div()
             .size_full()
@@ -633,28 +664,72 @@ impl Render for DnsApp {
             .text_color(rgb(INK))
             .child(
                 div()
-                    .id("scroll")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap_4()
-                    .p(px(20.))
-                    .child(header)
-                    .child(hero)
-                    .child(rise(
+                    .child(
                         div()
+                            .id("scroll")
+                            .track_scroll(&self.scroll)
+                            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
                             .flex()
-                            .justify_between()
-                            .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Fournisseurs"))
-                            .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(PROVIDERS.len().to_string())),
-                        "title-in",
-                        140,
-                    ))
-                    .child(rise(chips, "chips-in", 180))
-                    .child(list)
-                    .child(toggle),
+                            .flex_col()
+                            .gap_4()
+                            .p(px(20.))
+                            .child(header)
+                            .child(hero)
+                            .child(rise(
+                                div()
+                                    .flex()
+                                    .justify_between()
+                                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Fournisseurs"))
+                                    .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(PROVIDERS.len().to_string())),
+                                "title-in",
+                                140,
+                            ))
+                            .child(rise(chips, "chips-in", 180))
+                            .child(list)
+                            .child(toggle),
+                    )
+                    .children(more.then(|| {
+                        // Fondu + flèche : il reste du contenu sous la zone visible.
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(70.))
+                            .flex()
+                            .items_end()
+                            .justify_center()
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(dim(BG, 0.), 0.),
+                                linear_color_stop(rgb(BG), 1.),
+                            ))
+                            .child(
+                                div()
+                                    .size(px(24.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(dim(0xFFFFFF, 0.85))
+                                    .text_size(px(13.))
+                                    .text_color(rgb(MUTED))
+                                    .child("↓")
+                                    .with_animation(
+                                        "scroll-hint",
+                                        Animation::new(Duration::from_millis(1400)).repeat(),
+                                        |el, t| el.mb(px(6. * (1. - (2. * t - 1.).abs()))),
+                                    ),
+                            )
+                    })),
             )
             .child(
                 div()
@@ -664,27 +739,20 @@ impl Render for DnsApp {
                     .px(px(20.))
                     .pb(px(20.))
                     .pt_2()
-                    .children(status.map(|(bg, fg, msg)| {
-                        let base = div().px_3().py_2().rounded(px(14.)).bg(rgb(bg)).text_size(px(12.)).text_color(rgb(fg));
-                        if busy {
-                            // Pulsation douce pendant l'application.
-                            base.child(msg)
-                                .with_animation(
-                                    "busy",
-                                    Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.45, 1.0)),
-                                    |el, t| el.opacity(t),
-                                )
-                                .into_any_element()
-                        } else {
-                            // Le résultat apparaît en fondu.
-                            base.child(msg.clone())
-                                .with_animation(
-                                    SharedString::from(format!("status-{msg}")),
-                                    Animation::new(Duration::from_millis(300)).with_easing(ease_out_quint()),
-                                    |el, t| el.opacity(t).mb(px(6. * (1. - t))),
-                                )
-                                .into_any_element()
-                        }
+                    .children(error.map(|msg| {
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(14.))
+                            .bg(rgb(0xFBE3DF))
+                            .text_size(px(12.))
+                            .text_color(rgb(RED))
+                            .child(msg.clone())
+                            .with_animation(
+                                SharedString::from(format!("error-{msg}")),
+                                Animation::new(Duration::from_millis(300)).with_easing(ease_out_quint()),
+                                |el, t| el.opacity(t).mb(px(6. * (1. - t))),
+                            )
                     }))
                     .child(auto),
             )
