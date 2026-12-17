@@ -1,4 +1,4 @@
-# dnsflip
+# DNSflip
 
 **English** · [Français](README.fr.md)
 
