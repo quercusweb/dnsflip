@@ -1095,8 +1095,9 @@ dependencies = [
 
 [[package]]
 name = "dnsflip"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "sys-locale",
