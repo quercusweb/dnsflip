@@ -6,7 +6,7 @@ Changez de DNS en un clic — Windows, macOS et Linux. Écrit en Rust, avec une 
 
 ## Langues
 
-Français, anglais, chinois, russe, italien, espagnol, portugais et allemand. La langue suit celle du système par défaut et se change avec le bouton en haut à droite. Les traductions sont dans `src/i18n.rs` : corrections et nouvelles langues bienvenues.
+Français, anglais, chinois, russe, italien, espagnol, portugais, allemand, japonais, arabe, néerlandais, suédois, norvégien, polonais, ukrainien, grec, bulgare et turc (18 langues). L'arabe est correctement composé, mais la mise en page n'est pas inversée (droite à gauche). La langue suit celle du système par défaut et se change avec le bouton en haut à droite. Les traductions sont dans `src/i18n.rs` : corrections et nouvelles langues bienvenues.
 
 ## Fournisseurs et variantes
 
@@ -47,7 +47,7 @@ Le fichier `dnsflip-windows-x86_64.exe` de la release est autonome : aucune inst
 
 ## macOS
 
-Téléchargez `dnsflip-macos-universal.zip` (Apple Silicon et Intel), décompressez-le et placez `DNSflip.app` dans Applications. L'application n'est pas notariée : au premier lancement, clic droit → **Ouvrir** → **Ouvrir**. Le changement de DNS demande votre mot de passe.
+Pas encore disponible : la compilation est suspendue tant que GitHub ne fournit pas de machines macOS de façon fiable. Le code vise déjà macOS (`networksetup`), mais il n'est pas testé.
 
 ## Compiler
 

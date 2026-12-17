@@ -654,7 +654,7 @@ impl Render for DnsApp {
         }
 
         // ---- Filtres par catégorie
-        let mut chips = div().flex_none().flex().gap_2();
+        let mut chips = div().flex_none().flex().flex_wrap().gap_2();
         for (n, (label, kind)) in [(tr(lang, Msg::All), None)]
             .into_iter()
             .chain(Kind::ALL.iter().map(|k| (k.label(lang), Some(*k))))
@@ -716,10 +716,13 @@ impl Render for DnsApp {
 
         let menu = self.lang_open.then(|| {
             let mut panel = div()
+                .id("lang-panel")
                 .absolute()
                 .top(px(64.))
                 .right(px(20.))
                 .w(px(190.))
+                .max_h(px(720.))
+                .overflow_y_scroll()
                 .p(px(6.))
                 .flex()
                 .flex_col()
@@ -735,7 +738,7 @@ impl Render for DnsApp {
                         .items_center()
                         .justify_between()
                         .px_3()
-                        .py(px(8.))
+                        .py(px(7.))
                         .rounded(px(12.))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(LINE)))
