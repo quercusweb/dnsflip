@@ -4,6 +4,10 @@
 
 Switch your DNS in one click — Windows, macOS and Linux. Written in Rust, with a native GPU-accelerated interface built on [GPUI](https://www.gpui.rs).
 
+## Languages
+
+French, English, Chinese, Russian, Italian, Spanish, Portuguese and German. The language follows your system by default and can be changed with the button at the top right. Translations live in `src/i18n.rs` — corrections and new languages are welcome.
+
 ## Providers and variants
 
 | Provider | Variants |

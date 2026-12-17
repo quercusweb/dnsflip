@@ -1,9 +1,10 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+use dnsflip::i18n::{tr, Lang, Msg};
 use dnsflip::platform::{self, Platform};
 use dnsflip::providers::{identify, is_automatic, is_local, relevant, Kind, PROVIDERS};
 use gpui::{
-    div, ease_out_quint, prelude::*, pulsating_between, px, rgb, size, Animation, AnimationExt, App, Bounds, Context, FontWeight, Rgba, SharedString,
+    div, svg, ease_out_quint, prelude::*, pulsating_between, px, rgb, size, Animation, AnimationExt, App, Bounds, Context, FontWeight, Rgba, SharedString,
     ElementId, ScrollHandle, Stateful, Window, WindowBounds, WindowOptions,
 };
 use gpui::{linear_color_stop, linear_gradient};
@@ -22,6 +23,37 @@ const PEACH: u32 = 0xFFEDE6;
 const RED: u32 = 0xD94B3B;
 const GREEN: u32 = 0x35C46A;
 
+/// Icônes embarquées dans l'exécutable (aucun fichier externe).
+struct Assets;
+
+macro_rules! icons {
+    ($($n:literal),+ $(,)?) => {
+        fn icon_bytes(path: &str) -> Option<&'static [u8]> {
+            match path {
+                $(concat!("icons/", $n, ".svg") => Some(include_bytes!(concat!("../assets/icons/", $n, ".svg"))),)+
+                _ => None,
+            }
+        }
+    };
+}
+icons!(
+    "cloud", "globe", "shield", "shield-check", "umbrella", "sparkle", "leaf", "search", "bolt",
+    "sliders", "server", "eye", "wind", "lock", "arrow-down", "chevron-down", "check", "reset"
+);
+
+impl gpui::AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        Ok(icon_bytes(path).map(std::borrow::Cow::Borrowed))
+    }
+    fn list(&self, _path: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(vec![])
+    }
+}
+
+fn icon(name: &str, size: f32, color: impl Into<gpui::Hsla>) -> gpui::Svg {
+    svg().path(format!("icons/{name}.svg")).size(px(size)).flex_none().text_color(color)
+}
+
 struct DnsApp {
     platform: Platform,
     ipv6: bool,
@@ -33,6 +65,8 @@ struct DnsApp {
     selected: Option<(usize, usize)>,
     ipv6_touched: bool,
     scroll: ScrollHandle,
+    lang: Lang,
+    lang_open: bool,
     status: Option<Result<String, String>>,
 }
 
@@ -48,6 +82,8 @@ impl DnsApp {
             selected: None,
             ipv6_touched: false,
             scroll: ScrollHandle::new(),
+            lang: Lang::detect(),
+            lang_open: false,
             status: None,
         };
         app.refresh(cx);
@@ -107,6 +143,7 @@ impl DnsApp {
 fn pill(id: impl Into<gpui::ElementId>, label: &str, bg: u32, fg: u32) -> Stateful<gpui::Div> {
     div()
         .id(id)
+        .flex_none()
         .px_3()
         .py(px(6.))
         .rounded_full()
@@ -155,26 +192,47 @@ fn dots(color: impl Fn(usize) -> Rgba) -> gpui::Div {
 impl Render for DnsApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = identify(&self.current).or(self.selected);
+        let lang = self.lang;
 
-        // ---- Titre
-        let header = div()
-            .flex_none()
+        // ---- Titre + sélecteur de langue
+        let title = div()
             .flex()
             .text_size(px(30.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(div().text_color(rgb(INK)).child("DNS"))
             .child(div().text_color(rgb(ORANGE)).child("flip"));
-        let header = rise(header, "header-in", 0);
+        let lang_btn = div()
+            .id("lang")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px_3()
+            .py(px(7.))
+            .rounded_full()
+            .bg(rgb(CARD))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.lang_open = !this.lang_open;
+                cx.notify();
+            }))
+            .child(icon("globe", 15., rgb(MUTED)))
+            .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(rgb(INK)).child(lang.code()))
+            .child(icon("chevron-down", 12., rgb(MUTED)));
+        let header = rise(
+            div().flex_none().flex().items_center().justify_between().child(title).child(lang_btn),
+            "header-in",
+            0,
+        );
 
         // ---- Carte noire : DNS actuel
         let (name, variant) = match active {
             Some((i, j)) => {
                 let p = &PROVIDERS[i];
-                let v = (p.variants.len() > 1).then(|| p.variants[j].name);
+                let v = (p.variants.len() > 1).then(|| p.variants[j].name.get(lang));
                 (p.name.to_string(), v)
             }
-            None if is_automatic(&self.current) => ("Automatique".to_string(), None),
-            None => ("Personnalisé".to_string(), None),
+            None if is_automatic(&self.current) => (tr(lang, Msg::Automatic).to_string(), None),
+            None => (tr(lang, Msg::Custom).to_string(), None),
         };
         let ips = match active {
             Some((i, j)) => PROVIDERS[i].variants[j].servers(false).iter().map(|x| x.to_string()).collect::<Vec<_>>().join("  ·  "),
@@ -184,11 +242,17 @@ impl Render for DnsApp {
                     r = self.current.iter().copied().filter(|ip| !is_local(ip) || ip.is_ipv4()).collect();
                 }
                 if r.is_empty() {
-                    "Fourni par votre réseau (DHCP)".to_string()
+                    tr(lang, Msg::FromNetwork).to_string()
                 } else {
                     r.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("  ·  ")
                 }
             }
+        };
+        let name_chars = name.chars().count() + variant.map_or(0, |v| v.chars().count());
+        let name_size = match name_chars {
+            0..=14 => 32.,
+            15..=19 => 26.,
+            _ => 21.,
         };
         let hero_key = format!("hero-{name}-{}", variant.unwrap_or(""));
         let lit = if active.is_some() { 9 } else { 0 };
@@ -311,14 +375,54 @@ impl Render for DnsApp {
                 .into_any_element()
         };
         let pill_text = if active.is_some() {
-            "Actif"
+            tr(lang, Msg::Active)
         } else if is_automatic(&self.current) {
             "DHCP"
         } else {
-            "Manuel"
+            tr(lang, Msg::Manual)
         };
+        // ---- Interrupteur IPv6 (dans la carte noire, la pastille glisse)
+        let on = self.ipv6;
+        let knob = div().size(px(18.)).rounded_full().bg(rgb(0xFFFFFF));
+        let knob: gpui::AnyElement = if self.ipv6_touched {
+            knob.with_animation(
+                ("knob", on as usize),
+                Animation::new(Duration::from_millis(240)),
+                move |el, t| {
+                    let e = ease(t);
+                    el.ml(px(if on { 16. * e } else { 16. * (1. - e) }))
+                },
+            )
+            .into_any_element()
+        } else {
+            knob.ml(px(if on { 16. } else { 0. })).into_any_element()
+        };
+        let ipv6_row = div()
+            .id("ipv6")
+            .flex()
+            .items_center()
+            .justify_between()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.ipv6 = !this.ipv6;
+                this.ipv6_touched = true;
+                cx.notify();
+            }))
+            .child(div().text_size(px(12.)).text_color(rgb(0xBDBBB8)).child(tr(lang, Msg::IncludeIpv6)))
+            .child(
+                div()
+                    .w(px(40.))
+                    .h(px(24.))
+                    .p(px(3.))
+                    .rounded_full()
+                    .flex()
+                    .bg(if on { rgb(ORANGE) } else { rgb(0x3A3A3A) })
+                    .child(knob),
+            );
         let hero_card = div()
             .flex_none()
+            .w_full()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap_3()
@@ -330,7 +434,7 @@ impl Render for DnsApp {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_size(px(12.)).text_color(rgb(0x8A8885)).child("DNS actuel"))
+                    .child(div().text_size(px(12.)).text_color(rgb(0x8A8885)).child(tr(lang, Msg::CurrentDns)))
                     .child(
                         div()
                             .px_2()
@@ -353,7 +457,7 @@ impl Render for DnsApp {
                             .flex()
                             .items_end()
                             .gap_2()
-                            .child(div().text_size(px(32.)).font_weight(FontWeight::MEDIUM).text_color(rgb(0xFFFFFF)).child(name))
+                            .child(div().text_size(px(name_size)).font_weight(FontWeight::MEDIUM).text_color(rgb(0xFFFFFF)).child(name))
                             .children(variant.map(|v| div().pb(px(5.)).text_size(px(17.)).text_color(rgb(0x6F6D6A)).child(v)))
                             // Le nom apparaît en fondu quand le DNS change.
                             .with_animation(
@@ -368,6 +472,8 @@ impl Render for DnsApp {
             )
             .child(dots_row)
             .child(div().text_size(px(11.)).text_color(rgb(0x8A8885)).child(ips))
+            .child(div().h(px(1.)).bg(dim(0xFFFFFF, 0.08)))
+            .child(ipv6_row)
             // Flash vert discret quand un nouveau DNS est appliqué.
             .with_animation(
                 SharedString::from(format!("flash-{hero_key}")),
@@ -377,10 +483,10 @@ impl Render for DnsApp {
                     el.bg(mix(from, INK, ease(t)))
                 },
             );
-        let hero = rise(div().flex_none().child(hero_card), "hero-in", 70);
+        let hero = rise(div().flex_none().w_full().child(hero_card), "hero-in", 70);
 
         // ---- Liste des fournisseurs (accordéon des variantes)
-        let mut list = div().flex_none().flex().flex_col().rounded(px(22.)).overflow_hidden();
+        let mut list = div().flex_none().w_full().flex().flex_col().rounded(px(22.)).overflow_hidden();
         let filter = self.filter;
         let mut shown = 0;
         let total_shown = PROVIDERS
@@ -397,7 +503,7 @@ impl Render for DnsApp {
             shown += 1;
             let is_active = matches!(active, Some((a, _)) if a == i);
             let open = self.expanded == Some(i);
-            let mut block = div().flex().flex_col().bg(rgb(CARD));
+            let mut block = div().flex().flex_col().w_full().bg(rgb(CARD));
             if shown == 1 {
                 block = block.rounded_tl(px(22.)).rounded_tr(px(22.));
             }
@@ -431,7 +537,7 @@ impl Render for DnsApp {
                         .bg(if is_active { rgb(ORANGE) } else { rgb(INK) })
                         .text_color(rgb(0xFFFFFF))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(p.name.chars().next().unwrap_or('?').to_string());
+                        .child(icon(p.icon, 20., rgb(0xFFFFFF)));
                     if is_active {
                         // Le fournisseur actif passe du noir à l'orange.
                         circle
@@ -448,10 +554,11 @@ impl Render for DnsApp {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(rgb(INK)).child(p.name))
-                        .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(p.tagline)),
+                        .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(p.tagline.get(lang))),
                 )
                 .child(
                     div()
@@ -473,14 +580,14 @@ impl Render for DnsApp {
                 for j in visible.iter().copied() {
                     let v = &p.variants[j];
                     let is_cur = active == Some((i, j));
-                    let label = if p.variants.len() > 1 { format!("{} · {}", p.name, v.name) } else { p.name.to_string() };
+                    let label = if p.variants.len() > 1 { format!("{} · {}", p.name, v.name.get(lang)) } else { p.name.to_string() };
                     let ipv6 = self.ipv6;
                     let servers = v.servers(ipv6);
                     let ips: SharedString = v.servers(false).iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" · ").into();
                     let mut btn = if is_cur {
-                        pill(("var", i * 10 + j), "Actif", PEACH, ORANGE)
+                        pill(("var", i * 10 + j), tr(lang, Msg::Active), PEACH, ORANGE)
                     } else {
-                        pill(("var", i * 10 + j), "Appliquer", INK, 0xFFFFFF)
+                        pill(("var", i * 10 + j), tr(lang, Msg::Apply), INK, 0xFFFFFF)
                     };
                     if !is_cur {
                         btn = btn.on_click(cx.listener(move |this, _, _, cx| {
@@ -500,14 +607,16 @@ impl Render for DnsApp {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .child(
                                         div()
                                             .flex()
+                                            .flex_wrap()
                                             .items_center()
                                             .gap_2()
-                                            .child(div().text_size(px(13.)).text_color(rgb(INK)).child(v.name))
+                                            .child(div().text_size(px(13.)).text_color(rgb(INK)).child(v.name.get(lang)))
                                             .child(
                                                 div()
                                                     .px(px(6.))
@@ -523,10 +632,10 @@ impl Render for DnsApp {
                                                         Kind::Protection => rgb(ORANGE),
                                                         Kind::Family => rgb(0xFFFFFF),
                                                     })
-                                                    .child(v.kind.label()),
+                                                    .child(v.kind.label(lang)),
                                             ),
                                     )
-                                    .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(v.desc))
+                                    .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(v.desc.get(lang)))
                                     .child(div().text_size(px(10.)).text_color(rgb(0xBDBBB8)).child(ips)),
                             )
                             .child(btn)
@@ -546,9 +655,9 @@ impl Render for DnsApp {
 
         // ---- Filtres par catégorie
         let mut chips = div().flex_none().flex().gap_2();
-        for (n, (label, kind)) in [("Tous", None)]
+        for (n, (label, kind)) in [(tr(lang, Msg::All), None)]
             .into_iter()
-            .chain(Kind::ALL.iter().map(|k| (k.label(), Some(*k))))
+            .chain(Kind::ALL.iter().map(|k| (k.label(lang), Some(*k))))
             .enumerate()
         {
             let sel = self.filter == kind;
@@ -570,57 +679,6 @@ impl Render for DnsApp {
                     .child(label),
             );
         }
-
-        // ---- Interrupteur IPv6 (la pastille glisse)
-        let on = self.ipv6;
-        let knob = div().size(px(22.)).rounded_full().bg(rgb(0xFFFFFF));
-        let knob: gpui::AnyElement = if self.ipv6_touched {
-            knob.with_animation(
-                ("knob", on as usize),
-                Animation::new(Duration::from_millis(240)),
-                move |el, t| {
-                    let e = ease(t);
-                    el.ml(px(if on { 18. * e } else { 18. * (1. - e) }))
-                },
-            )
-            .into_any_element()
-        } else {
-            knob.ml(px(if on { 18. } else { 0. })).into_any_element()
-        };
-        let toggle = div()
-            .id("ipv6")
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px_4()
-            .py_3()
-            .rounded(px(22.))
-            .bg(rgb(CARD))
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.ipv6 = !this.ipv6;
-                this.ipv6_touched = true;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(rgb(INK)).child("Inclure IPv6"))
-                    .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child("Ajoute les serveurs IPv6 du fournisseur")),
-            )
-            .child(
-                div()
-                    .w(px(46.))
-                    .h(px(28.))
-                    .p(px(3.))
-                    .rounded_full()
-                    .flex()
-                    .bg(if on { rgb(ORANGE) } else { rgb(0xD8D6D3) })
-                    .child(knob),
-            );
-        let toggle = rise(toggle, "toggle-in", 560);
 
         // ---- Message d'erreur (les succès sont déjà visibles dans la carte noire)
         let error = match (&self.status, self.busy) {
@@ -648,15 +706,79 @@ impl Render for DnsApp {
                     .rounded_full()
                     .bg(rgb(ORANGE))
                     .text_color(rgb(0xFFFFFF))
-                    .child("↺"),
+                    .child(icon("reset", 20., rgb(0xFFFFFF))),
             )
-            .child(div().text_size(px(14.)).text_color(rgb(0xFFFFFF)).child("Revenir au DNS par défaut"));
+            .child(div().text_size(px(14.)).text_color(rgb(0xFFFFFF)).child(tr(lang, Msg::Revert)));
 
         let max = self.scroll.max_offset();
         let off = self.scroll.offset();
         let more = max.y > px(1.) && -off.y < max.y - px(6.);
 
+        let menu = self.lang_open.then(|| {
+            let mut panel = div()
+                .absolute()
+                .top(px(64.))
+                .right(px(20.))
+                .w(px(190.))
+                .p(px(6.))
+                .flex()
+                .flex_col()
+                .rounded(px(18.))
+                .bg(rgb(0xFFFFFF))
+                .shadow_lg();
+            for l in Lang::ALL {
+                let sel = l == lang;
+                panel = panel.child(
+                    div()
+                        .id(("lang-opt", l.idx()))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px_3()
+                        .py(px(8.))
+                        .rounded(px(12.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(LINE)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.lang = l;
+                            this.lang_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(if sel { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                .text_color(rgb(INK))
+                                .child(l.native()),
+                        )
+                        .children(sel.then(|| icon("check", 14., rgb(ORANGE)))),
+                );
+            }
+            div()
+                .absolute()
+                .size_full()
+                .child(
+                    div()
+                        .id("lang-backdrop")
+                        .absolute()
+                        .size_full()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.lang_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(panel.with_animation(
+                    "lang-menu",
+                    Animation::new(Duration::from_millis(180)),
+                    |el, t| {
+                        let e = ease(t);
+                        el.opacity(e).mt(px(-8. * (1. - e)))
+                    },
+                ))
+        });
+
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -687,14 +809,13 @@ impl Render for DnsApp {
                                 div()
                                     .flex()
                                     .justify_between()
-                                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child("Fournisseurs"))
+                                    .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(tr(lang, Msg::Providers)))
                                     .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(PROVIDERS.len().to_string())),
                                 "title-in",
                                 140,
                             ))
                             .child(rise(chips, "chips-in", 180))
-                            .child(list)
-                            .child(toggle),
+                            .child(list),
                     )
                     .children(more.then(|| {
                         // Fondu + flèche : il reste du contenu sous la zone visible.
@@ -722,7 +843,7 @@ impl Render for DnsApp {
                                     .bg(dim(0xFFFFFF, 0.85))
                                     .text_size(px(13.))
                                     .text_color(rgb(MUTED))
-                                    .child("↓")
+                                    .child(icon("arrow-down", 13., rgb(MUTED)))
                                     .with_animation(
                                         "scroll-hint",
                                         Animation::new(Duration::from_millis(1400)).repeat(),
@@ -756,6 +877,7 @@ impl Render for DnsApp {
                     }))
                     .child(auto),
             )
+            .children(menu)
     }
 }
 
@@ -763,7 +885,7 @@ fn main() {
     if !platform::ensure_elevated() {
         return;
     }
-    application().run(|cx: &mut App| {
+    application().with_assets(Assets).run(|cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
