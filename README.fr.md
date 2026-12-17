@@ -1,4 +1,6 @@
-# dnsflip
+<p align="center"><img src="assets/icon.png" width="128" alt="DNSflip"></p>
+
+# DNSflip
 
 [English](README.md) · **Français**
 
