@@ -10,6 +10,7 @@ use gpui::{
 use gpui::{linear_color_stop, linear_gradient};
 use gpui_platform::application;
 use std::time::Duration;
+use std::collections::HashMap;
 use std::net::IpAddr;
 
 // Palette (mode clair : fond crème, cartes noires, accent orange)
@@ -68,6 +69,8 @@ struct DnsApp {
     lang: Lang,
     lang_open: bool,
     status: Option<Result<String, String>>,
+    /// Latence mesurée par (fournisseur, variante) : `None` = pas de réponse ; absent = en cours.
+    pings: HashMap<(usize, usize), Option<u32>>,
 }
 
 impl DnsApp {
@@ -85,9 +88,31 @@ impl DnsApp {
             lang: Lang::detect(),
             lang_open: false,
             status: None,
+            pings: HashMap::new(),
         };
         app.refresh(cx);
+        app.measure_pings(cx);
         app
+    }
+
+    /// Mesure la latence de chaque variante en parallèle ; chaque résultat s'affiche dès qu'il arrive.
+    fn measure_pings(&mut self, cx: &mut Context<Self>) {
+        self.pings.clear();
+        for (i, p) in PROVIDERS.iter().enumerate() {
+            for (j, v) in p.variants.iter().enumerate() {
+                let Some(ip) = v.v4.first().and_then(|s| s.parse::<IpAddr>().ok()) else { continue };
+                let task = cx.background_spawn(async move { dnsflip::ping::measure(ip) });
+                cx.spawn(async move |this, cx| {
+                    let ms = task.await;
+                    this.update(cx, |this, cx| {
+                        this.pings.insert((i, j), ms);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+        }
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -166,6 +191,25 @@ fn ease(t: f32) -> f32 {
 }
 
 /// Entrée en fondu + glissement vers le haut, avec un délai (ms) pour l'effet d'escalier.
+/// Pastille de latence : « … » en cours, « — » sans réponse, vert pour le plus rapide.
+fn ping_badge(state: Option<Option<u32>>, best: bool) -> gpui::Div {
+    let (text, fg, bg) = match state {
+        None => ("…".to_string(), MUTED, LINE),
+        Some(None) => ("—".to_string(), MUTED, LINE),
+        Some(Some(ms)) => (format!("{ms} ms"), if best { 0xFFFFFF } else { INK }, if best { GREEN } else { LINE }),
+    };
+    div()
+        .flex_none()
+        .px(px(7.))
+        .py(px(2.))
+        .rounded_full()
+        .bg(rgb(bg))
+        .text_color(rgb(fg))
+        .text_size(px(10.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(text)
+}
+
 fn rise<E: Styled + IntoElement + 'static>(el: E, key: impl Into<ElementId>, delay: u64) -> impl IntoElement {
     let dur = 420u64;
     let total = delay + dur;
@@ -193,6 +237,7 @@ impl Render for DnsApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = identify(&self.current).or(self.selected);
         let lang = self.lang;
+        let best_ms = self.pings.values().flatten().copied().min();
 
         // ---- Titre + sélecteur de langue
         let title = div()
@@ -560,6 +605,12 @@ impl Render for DnsApp {
                         .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(rgb(INK)).child(p.name))
                         .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(p.tagline.get(lang))),
                 )
+                .child({
+                    let done: Vec<Option<u32>> = (0..p.variants.len()).filter_map(|j| self.pings.get(&(i, j)).copied()).collect();
+                    let min = done.iter().flatten().copied().min();
+                    let st = if min.is_some() { Some(min) } else if done.len() == p.variants.len() { Some(None) } else { None };
+                    ping_badge(st, min.is_some() && min == best_ms)
+                })
                 .child(
                     div()
                         .flex_none()
@@ -638,6 +689,10 @@ impl Render for DnsApp {
                                     .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(v.desc.get(lang)))
                                     .child(div().text_size(px(10.)).text_color(rgb(0xBDBBB8)).child(ips)),
                             )
+                            .child({
+                                let st = self.pings.get(&(i, j)).copied();
+                                ping_badge(st, st.flatten().is_some() && st.flatten() == best_ms)
+                            })
                             .child(btn)
                             .with_animation(
                                 ("open", i * 10 + j),

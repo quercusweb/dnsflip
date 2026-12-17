@@ -31,6 +31,10 @@ Only free public resolvers are included. Filter the list by **Unfiltered / Prote
 
 Click a provider to see its variants, then click **Apply**. "Revert to automatic DNS" restores DHCP.
 
+## Latency
+
+Next to each provider (and variant) DNSflip shows its response time in ms, measured with a real DNS query over UDP (no admin rights needed). The fastest one is highlighted in green, so you can pick the best DNS for your connection.
+
 ## How it works
 
 DNS is applied to every active connection using each OS's native tools:

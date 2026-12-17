@@ -31,6 +31,10 @@ Uniquement des résolveurs publics gratuits. La liste se filtre par **Sans filtr
 
 Cliquez sur un fournisseur pour voir ses variantes, puis sur **Appliquer**. « Revenir au DNS automatique » rétablit le DHCP.
 
+## Latence
+
+À côté de chaque fournisseur (et variante), DNSflip affiche son temps de réponse en ms, mesuré par une vraie requête DNS en UDP (aucun droit admin requis). Le plus rapide est en vert, pour choisir le meilleur DNS pour votre connexion.
+
 ## Fonctionnement
 
 Le DNS est appliqué à toutes les connexions actives, avec les outils natifs :
