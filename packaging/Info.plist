@@ -6,6 +6,7 @@
   <key>CFBundleDisplayName</key><string>DNSflip</string>
   <key>CFBundleIdentifier</key><string>io.github.quercusweb.dnsflip</string>
   <key>CFBundleExecutable</key><string>dnsflip</string>
+  <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>VERSION</string>
   <key>CFBundleVersion</key><string>VERSION</string>
