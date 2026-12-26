@@ -11,6 +11,7 @@ use gpui::{linear_color_stop, linear_gradient};
 use gpui_platform::application;
 use std::time::Duration;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::net::IpAddr;
 
 // Palette (mode clair : fond crème, cartes noires, accent orange)
@@ -71,6 +72,11 @@ struct DnsApp {
     status: Option<Result<String, String>>,
     /// Latence mesurée par (fournisseur, variante) : `None` = pas de réponse ; absent = en cours.
     pings: HashMap<(usize, usize), Option<u32>>,
+    /// Dernière version publiée sur GitHub, si plus récente que celle-ci.
+    update: Option<String>,
+    /// Icône de la zone de notification (Windows) ; doit rester vivante.
+    #[cfg(windows)]
+    _tray: Option<tray_icon::TrayIcon>,
 }
 
 impl DnsApp {
@@ -89,9 +95,25 @@ impl DnsApp {
             lang_open: false,
             status: None,
             pings: HashMap::new(),
+            update: None,
+            #[cfg(windows)]
+            _tray: dnsflip::tray::create(Lang::detect()),
         };
         app.refresh(cx);
         app.measure_pings(cx);
+        #[cfg(windows)]
+        app.watch_tray(cx);
+        let task = cx.background_spawn(async { dnsflip::update::check(env!("CARGO_PKG_VERSION")) });
+        cx.spawn(async move |this, cx| {
+            if let Some(tag) = task.await {
+                this.update(cx, |this, cx| {
+                    this.update = Some(tag);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
         app
     }
 
@@ -113,6 +135,37 @@ impl DnsApp {
                 .detach();
             }
         }
+    }
+
+    /// Écoute le menu de l'icône de notification (sondage léger toutes les 200 ms).
+    #[cfg(windows)]
+    fn watch_tray(&mut self, cx: &mut Context<Self>) {
+        use dnsflip::tray::{poll, Action};
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let actions = poll();
+            if actions.is_empty() {
+                continue;
+            }
+            let alive = this
+                .update(cx, |this, cx| {
+                    for a in actions {
+                        match a {
+                            Action::Automatic => this.apply("automatique (DHCP)".into(), None, None, cx),
+                            Action::Variant(i, j) => {
+                                let (p, v) = (&PROVIDERS[i], &PROVIDERS[i].variants[j]);
+                                let label = if p.variants.len() > 1 { format!("{} · {}", p.name, v.name.get(this.lang)) } else { p.name.to_string() };
+                                this.apply(label, Some(v.servers(this.ipv6)), Some((i, j)), cx);
+                            }
+                        }
+                    }
+                })
+                .is_ok();
+            if !alive {
+                break;
+            }
+        })
+        .detach();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -191,6 +244,32 @@ fn ease(t: f32) -> f32 {
 }
 
 /// Entrée en fondu + glissement vers le haut, avec un délai (ms) pour l'effet d'escalier.
+/// Interface en miroir pour les langues droite-à-gauche (positionné à chaque rendu).
+static RTL: AtomicBool = AtomicBool::new(false);
+
+trait Dir: Styled + Sized {
+    /// Lignes inversées en RTL (une colonne déclarée ensuite garde la priorité).
+    fn dir(self) -> Self {
+        if RTL.load(Ordering::Relaxed) { self.flex_row_reverse() } else { self }
+    }
+    /// Marge « de départ » : à gauche en LTR, à droite en RTL.
+    fn shift(self, v: gpui::Pixels) -> Self {
+        if RTL.load(Ordering::Relaxed) { self.mr(v) } else { self.ml(v) }
+    }
+    /// Retrait des variantes (sous l'icône du fournisseur).
+    fn when_rtl_pad(self) -> Self {
+        if RTL.load(Ordering::Relaxed) { self.pr(px(66.)).pl_4() } else { self.pl(px(66.)).pr_4() }
+    }
+    fn map_text_align(self) -> Self {
+        if RTL.load(Ordering::Relaxed) { self.text_right() } else { self }
+    }
+    /// Ancrage au bord « de fin » : à droite en LTR, à gauche en RTL.
+    fn edge(self, v: gpui::Pixels) -> Self {
+        if RTL.load(Ordering::Relaxed) { self.left(v) } else { self.right(v) }
+    }
+}
+impl<T: Styled + Sized> Dir for T {}
+
 /// Pastille de latence : « … » en cours, « — » sans réponse, vert pour le plus rapide.
 fn ping_badge(state: Option<Option<u32>>, best: bool) -> gpui::Div {
     let (text, fg, bg) = match state {
@@ -230,13 +309,14 @@ fn mix(a: u32, b: u32, t: f32) -> Rgba {
 }
 
 fn dots(color: impl Fn(usize) -> Rgba) -> gpui::Div {
-    div().flex().gap(px(5.)).children((0..30).map(move |n| div().size(px(5.)).rounded_full().bg(color(n))))
+    div().flex().dir().gap(px(5.)).children((0..30).map(move |n| div().size(px(5.)).rounded_full().bg(color(n))))
 }
 
 impl Render for DnsApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = identify(&self.current).or(self.selected);
         let lang = self.lang;
+        RTL.store(lang.is_rtl(), Ordering::Relaxed);
         let best_ms = self.pings.values().flatten().copied().min();
 
         // ---- Titre + sélecteur de langue
@@ -248,7 +328,7 @@ impl Render for DnsApp {
             .child(div().text_color(rgb(ORANGE)).child("flip"));
         let lang_btn = div()
             .id("lang")
-            .flex()
+            .flex().dir()
             .items_center()
             .gap(px(6.))
             .px_3()
@@ -263,8 +343,32 @@ impl Render for DnsApp {
             .child(icon("globe", 15., rgb(MUTED)))
             .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(rgb(INK)).child(lang.code()))
             .child(icon("chevron-down", 12., rgb(MUTED)));
+        let update_banner = self.update.clone().map(|tag| {
+            rise(
+                div()
+                    .id("update")
+                    .flex_none()
+                    .flex().dir()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .w_full()
+                    .py(px(7.))
+                    .rounded_full()
+                    .bg(rgb(PEACH))
+                    .text_color(rgb(ORANGE))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .on_click(|_, _, _| dnsflip::update::open_releases())
+                    .child(icon("arrow-down", 13., rgb(ORANGE)))
+                    .child(format!("{} · {tag}", tr(lang, Msg::UpdateAvail))),
+                "update-in",
+                0,
+            )
+        });
         let header = rise(
-            div().flex_none().flex().items_center().justify_between().child(title).child(lang_btn),
+            div().flex_none().flex().dir().items_center().justify_between().child(title).child(lang_btn),
             "header-in",
             0,
         );
@@ -338,7 +442,7 @@ impl Render for DnsApp {
                 .flex_none()
                 .relative()
                 .size(px(30.))
-                .flex()
+                .flex().dir()
                 .items_center()
                 .justify_center()
                 .child(
@@ -385,7 +489,7 @@ impl Render for DnsApp {
                 .child(
                     div()
                         .size(px(18.))
-                        .flex()
+                        .flex().dir()
                         .items_center()
                         .justify_center()
                         .rounded_full()
@@ -404,13 +508,13 @@ impl Render for DnsApp {
             div()
                 .flex_none()
                 .size(px(30.))
-                .flex()
+                .flex().dir()
                 .items_center()
                 .justify_center()
                 .child(
                     div()
                         .size(px(18.))
-                        .flex()
+                        .flex().dir()
                         .items_center()
                         .justify_center()
                         .rounded_full()
@@ -435,16 +539,16 @@ impl Render for DnsApp {
                 Animation::new(Duration::from_millis(240)),
                 move |el, t| {
                     let e = ease(t);
-                    el.ml(px(if on { 16. * e } else { 16. * (1. - e) }))
+                    el.shift(px(if on { 16. * e } else { 16. * (1. - e) }))
                 },
             )
             .into_any_element()
         } else {
-            knob.ml(px(if on { 16. } else { 0. })).into_any_element()
+            knob.shift(px(if on { 16. } else { 0. })).into_any_element()
         };
         let ipv6_row = div()
             .id("ipv6")
-            .flex()
+            .flex().dir()
             .items_center()
             .justify_between()
             .cursor_pointer()
@@ -460,7 +564,7 @@ impl Render for DnsApp {
                     .h(px(24.))
                     .p(px(3.))
                     .rounded_full()
-                    .flex()
+                    .flex().dir()
                     .bg(if on { rgb(ORANGE) } else { rgb(0x3A3A3A) })
                     .child(knob),
             );
@@ -468,7 +572,7 @@ impl Render for DnsApp {
             .flex_none()
             .w_full()
             .overflow_hidden()
-            .flex()
+            .flex().dir()
             .flex_col()
             .gap_3()
             .p(px(18.))
@@ -476,7 +580,7 @@ impl Render for DnsApp {
             .bg(rgb(INK))
             .child(
                 div()
-                    .flex()
+                    .flex().dir()
                     .justify_between()
                     .items_center()
                     .child(div().text_size(px(12.)).text_color(rgb(0x8A8885)).child(tr(lang, Msg::CurrentDns)))
@@ -493,13 +597,13 @@ impl Render for DnsApp {
             )
             .child(
                 div()
-                    .flex()
+                    .flex().dir()
                     .items_center()
                     .gap_2()
                     .child(led)
                     .child(
                         div()
-                            .flex()
+                            .flex().dir()
                             .items_end()
                             .gap_2()
                             .child(div().text_size(px(name_size)).font_weight(FontWeight::MEDIUM).text_color(rgb(0xFFFFFF)).child(name))
@@ -510,7 +614,7 @@ impl Render for DnsApp {
                                 Animation::new(Duration::from_millis(500)),
                                 |el, t| {
                                     let e = ease(t);
-                                    el.opacity(e).ml(px(36. * (1. - e)))
+                                    el.opacity(e).shift(px(36. * (1. - e)))
                                 },
                             ),
                     ),
@@ -531,7 +635,7 @@ impl Render for DnsApp {
         let hero = rise(div().flex_none().w_full().child(hero_card), "hero-in", 70);
 
         // ---- Liste des fournisseurs (accordéon des variantes)
-        let mut list = div().flex_none().w_full().flex().flex_col().rounded(px(22.)).overflow_hidden();
+        let mut list = div().flex_none().w_full().flex().dir().flex_col().rounded(px(22.)).overflow_hidden();
         let filter = self.filter;
         let mut shown = 0;
         let total_shown = PROVIDERS
@@ -548,7 +652,7 @@ impl Render for DnsApp {
             shown += 1;
             let is_active = matches!(active, Some((a, _)) if a == i);
             let open = self.expanded == Some(i);
-            let mut block = div().flex().flex_col().w_full().bg(rgb(CARD));
+            let mut block = div().flex().dir().flex_col().w_full().bg(rgb(CARD));
             if shown == 1 {
                 block = block.rounded_tl(px(22.)).rounded_tr(px(22.));
             }
@@ -560,7 +664,7 @@ impl Render for DnsApp {
             }
             let row = div()
                 .id(("prov", i))
-                .flex()
+                .flex().dir()
                 .items_center()
                 .gap_3()
                 .px_4()
@@ -575,7 +679,7 @@ impl Render for DnsApp {
                     let circle = div()
                         .size(px(38.))
                         .flex_none()
-                        .flex()
+                        .flex().dir()
                         .items_center()
                         .justify_center()
                         .rounded_full()
@@ -600,7 +704,7 @@ impl Render for DnsApp {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .flex()
+                        .flex().dir()
                         .flex_col()
                         .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(rgb(INK)).child(p.name))
                         .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(p.tagline.get(lang))),
@@ -615,7 +719,7 @@ impl Render for DnsApp {
                     div()
                         .flex_none()
                         .size(px(22.))
-                        .flex()
+                        .flex().dir()
                         .items_center()
                         .justify_center()
                         .rounded_full()
@@ -647,11 +751,10 @@ impl Render for DnsApp {
                     }
                     block = block.child(
                         div()
-                            .flex()
+                            .flex().dir()
                             .items_center()
                             .gap_3()
-                            .pl(px(66.))
-                            .pr_4()
+                            .when_rtl_pad()
                             .py_2()
                             .border_t_1()
                             .border_color(rgb(LINE))
@@ -659,11 +762,11 @@ impl Render for DnsApp {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .flex()
+                                    .flex().dir()
                                     .flex_col()
                                     .child(
                                         div()
-                                            .flex()
+                                            .flex().dir()
                                             .flex_wrap()
                                             .items_center()
                                             .gap_2()
@@ -709,7 +812,7 @@ impl Render for DnsApp {
         }
 
         // ---- Filtres par catégorie
-        let mut chips = div().flex_none().flex().flex_wrap().gap_2();
+        let mut chips = div().flex_none().flex().dir().flex_wrap().gap_2();
         for (n, (label, kind)) in [(tr(lang, Msg::All), None)]
             .into_iter()
             .chain(Kind::ALL.iter().map(|k| (k.label(lang), Some(*k))))
@@ -744,7 +847,7 @@ impl Render for DnsApp {
         // ---- Bouton « Automatique »
         let auto = div()
             .id("auto")
-            .flex()
+            .flex().dir()
             .items_center()
             .gap_3()
             .p(px(6.))
@@ -755,7 +858,7 @@ impl Render for DnsApp {
             .child(
                 div()
                     .size(px(40.))
-                    .flex()
+                    .flex().dir()
                     .items_center()
                     .justify_center()
                     .rounded_full()
@@ -774,12 +877,12 @@ impl Render for DnsApp {
                 .id("lang-panel")
                 .absolute()
                 .top(px(64.))
-                .right(px(20.))
+                .edge(px(20.))
                 .w(px(190.))
                 .max_h(px(720.))
                 .overflow_y_scroll()
                 .p(px(6.))
-                .flex()
+                .flex().dir()
                 .flex_col()
                 .rounded(px(18.))
                 .bg(rgb(0xFFFFFF))
@@ -789,7 +892,7 @@ impl Render for DnsApp {
                 panel = panel.child(
                     div()
                         .id(("lang-opt", l.idx()))
-                        .flex()
+                        .flex().dir()
                         .items_center()
                         .justify_between()
                         .px_3()
@@ -838,16 +941,17 @@ impl Render for DnsApp {
         div()
             .relative()
             .size_full()
-            .flex()
+            .flex().dir()
             .flex_col()
             .bg(rgb(BG))
             .text_color(rgb(INK))
+            .map_text_align()
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .flex()
+                    .flex().dir()
                     .flex_col()
                     .child(
                         div()
@@ -857,15 +961,16 @@ impl Render for DnsApp {
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .flex()
+                            .flex().dir()
                             .flex_col()
                             .gap_4()
                             .p(px(20.))
                             .child(header)
+                            .children(update_banner)
                             .child(hero)
                             .child(rise(
                                 div()
-                                    .flex()
+                                    .flex().dir()
                                     .justify_between()
                                     .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(tr(lang, Msg::Providers)))
                                     .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(PROVIDERS.len().to_string())),
@@ -883,7 +988,7 @@ impl Render for DnsApp {
                             .left_0()
                             .right_0()
                             .h(px(70.))
-                            .flex()
+                            .flex().dir()
                             .items_end()
                             .justify_center()
                             .bg(linear_gradient(
@@ -894,7 +999,7 @@ impl Render for DnsApp {
                             .child(
                                 div()
                                     .size(px(24.))
-                                    .flex()
+                                    .flex().dir()
                                     .items_center()
                                     .justify_center()
                                     .rounded_full()
@@ -912,7 +1017,7 @@ impl Render for DnsApp {
             )
             .child(
                 div()
-                    .flex()
+                    .flex().dir()
                     .flex_col()
                     .gap_3()
                     .px(px(20.))

@@ -143,7 +143,7 @@ pub fn ensure_elevated() -> bool {
     !started
 }
 
-fn base_command(prog: &str) -> Command {
+pub(crate) fn base_command(prog: &str) -> Command {
     let c = Command::new(prog);
     #[cfg(windows)]
     {

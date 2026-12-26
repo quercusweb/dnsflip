@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=DNSflip
+Comment=Switch DNS in one click
+Exec=dnsflip
+Icon=dnsflip
+Categories=Network;Utility;
+Terminal=false

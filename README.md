@@ -35,6 +35,14 @@ Click a provider to see its variants, then click **Apply**. "Revert to automatic
 
 Next to each provider (and variant) DNSflip shows its response time in ms, measured with a real DNS query over UDP (no admin rights needed). The fastest one is highlighted in green, so you can pick the best DNS for your connection.
 
+## Updates
+
+At launch DNSflip makes one request to the public GitHub API (via `curl`) to check whether a newer release exists, and shows a banner linking to the releases page. Nothing is sent or stored.
+
+## Windows tray icon
+
+On Windows an icon in the notification area lets you switch DNS (or go back to the default) from a right-click menu, even with the window minimised.
+
 ## How it works
 
 DNS is applied to every active connection using each OS's native tools:

@@ -23,6 +23,11 @@ pub enum Lang {
 }
 
 impl Lang {
+    /// Langues qui s'écrivent de droite à gauche (interface en miroir).
+    pub fn is_rtl(self) -> bool {
+        matches!(self, Lang::Ar)
+    }
+
     pub const ALL: [Lang; 18] = [
         Lang::Fr, Lang::En, Lang::Zh, Lang::Ru, Lang::It, Lang::Es, Lang::Pt, Lang::De, Lang::Ja, Lang::Ar,
         Lang::Nl, Lang::Sv, Lang::No, Lang::Pl, Lang::Uk, Lang::El, Lang::Bg, Lang::Tr,
@@ -125,6 +130,7 @@ msgs! {
     KindFamily => ["Famille", "Family", "家庭", "Семья", "Famiglia", "Familia", "Família", "Familie", "ファミリー", "العائلة", "Gezin", "Familj", "Familie", "Rodzina", "Сім'я", "Οικογένεια", "Семейство", "Aile"],
     Apply => ["Appliquer", "Apply", "应用", "Применить", "Applica", "Aplicar", "Aplicar", "Anwenden", "適用", "تطبيق", "Toepassen", "Tillämpa", "Bruk", "Zastosuj", "Застосувати", "Εφαρμογή", "Приложи", "Uygula"],
     Revert => ["Revenir au DNS par défaut", "Revert to default DNS", "恢复默认 DNS", "Вернуть DNS по умолчанию", "Ripristina il DNS predefinito", "Volver al DNS predeterminado", "Voltar ao DNS padrão", "Zurück zum Standard-DNS", "既定の DNS に戻す", "العودة إلى DNS الافتراضي", "Terug naar standaard-DNS", "Återgå till standard-DNS", "Tilbake til standard DNS", "Przywróć domyślny DNS", "Повернути DNS за замовчуванням", "Επαναφορά στο προεπιλεγμένο DNS", "Връщане към DNS по подразбиране", "Varsayılan DNS'e dön"],
+    UpdateAvail => ["Mise à jour disponible", "Update available", "有新版本", "Доступно обновление", "Aggiornamento disponibile", "Actualización disponible", "Atualização disponível", "Update verfügbar", "アップデートあり", "تحديث متاح", "Update beschikbaar", "Uppdatering tillgänglig", "Oppdatering tilgjengelig", "Dostępna aktualizacja", "Доступне оновлення", "Διαθέσιμη ενημέρωση", "Налична актуализация", "Güncelleme var"],
     // ---- Noms de variantes
     NameStandard => ["Standard", "Standard", "标准", "Стандартный", "Standard", "Estándar", "Padrão", "Standard", "標準", "قياسي", "Standaard", "Standard", "Standard", "Standardowy", "Стандартний", "Τυπικό", "Стандартен", "Standart"],
     NameSecurity => ["Sécurité", "Security", "安全", "Безопасность", "Sicurezza", "Seguridad", "Segurança", "Sicherheit", "セキュリティ", "الأمان", "Beveiliging", "Säkerhet", "Sikkerhet", "Bezpieczeństwo", "Безпека", "Ασφάλεια", "Сигурност", "Güvenlik"],
