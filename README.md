@@ -31,6 +31,15 @@ Only free public resolvers are included. Filter the list by **Unfiltered / Prote
 
 Click a provider to see its variants, then click **Apply**. "Revert to automatic DNS" restores DHCP.
 
+## Downloads
+
+| System | Intel/AMD 64-bit (x86_64) | ARM 64-bit |
+|---|---|---|
+| Windows | `dnsflip-windows-x86_64.exe` | `dnsflip-windows-arm64.exe` |
+| Linux (glibc ≥ 2.35) | `dnsflip-linux-x86_64` | `dnsflip-linux-arm64` |
+
+32-bit processors are not supported.
+
 ## Latency
 
 Next to each provider (and variant) DNSflip shows its response time in ms, measured with a real DNS query over UDP (no admin rights needed). The fastest one is highlighted in green, so you can pick the best DNS for your connection.
@@ -57,7 +66,7 @@ DNS is applied to every active connection using each OS's native tools:
 
 ## Portable on Windows
 
-The release `dnsflip-windows-x86_64.exe` is a single, self-contained file: no installer, no extra runtime. Download it, double-click, accept the administrator prompt. It stores nothing on your PC.
+The Windows release (`dnsflip-windows-x86_64.exe` or `dnsflip-windows-arm64.exe`) is a single, self-contained file: no installer, no extra runtime. Download it, double-click, accept the administrator prompt. It stores nothing on your PC.
 
 ## macOS
 
