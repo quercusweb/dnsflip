@@ -3,8 +3,10 @@ on: [push, pull_request]
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # x86_64 et ARM64 natifs. macOS : machine Intel, le parc ARM de GitHub étant saturé.
+        os: [ubuntu-22.04, ubuntu-22.04-arm, windows-latest, windows-11-arm, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -16,3 +18,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libx11-xcb-dev libxcb1-dev libvulkan-dev
       - run: cargo test
       - run: cargo build --release
+      - name: macOS Apple Silicon (compilation croisée)
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin && cargo build --release --target aarch64-apple-darwin

@@ -16,8 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04,    target: x86_64-unknown-linux-gnu,  name: dnsflip-linux-x86_64 }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc,    name: dnsflip-windows-x86_64.exe }
+          - { os: ubuntu-22.04,     target: x86_64-unknown-linux-gnu,  name: dnsflip-linux-x86_64 }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, name: dnsflip-linux-arm64 }
+          - { os: windows-latest,   target: x86_64-pc-windows-msvc,    name: dnsflip-windows-x86_64.exe }
+          - { os: windows-11-arm,   target: aarch64-pc-windows-msvc,   name: dnsflip-windows-arm64.exe }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +40,8 @@ jobs:
           generate_release_notes: true
 
   macos:
-    runs-on: macos-latest
+    # Machine Intel (le parc ARM de GitHub est saturé) ; elle compile les deux architectures.
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
