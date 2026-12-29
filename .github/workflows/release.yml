@@ -41,7 +41,7 @@ jobs:
 
   macos:
     # Machine Intel (le parc ARM de GitHub est saturé) ; elle compile les deux architectures.
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
