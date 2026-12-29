@@ -1,0 +1,22 @@
+# Séparé du CI principal : GitHub n'attribue pas toujours de machine macOS.
+name: macOS
+on:
+  workflow_dispatch:
+  push:
+    paths: ["src/**", "Cargo.*", "packaging/**", ".github/workflows/macos.yml"]
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test
+      - run: cargo build --release --target aarch64-apple-darwin
+      - run: cargo build --release --target x86_64-apple-darwin
